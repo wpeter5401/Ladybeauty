@@ -1,5 +1,6 @@
 
 import axios from 'axios';
+import { settingsService } from './settings';
 
 interface MpesaConfig {
   consumerKey: string;
@@ -25,28 +26,31 @@ interface MpesaPaymentResponse {
 }
 
 class MpesaService {
-  private config: MpesaConfig;
-  private baseUrl: string;
-
-  constructor() {
-    this.config = {
-      consumerKey: process.env.MPESA_CONSUMER_KEY || 'bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919',
-      consumerSecret: process.env.MPESA_CONSUMER_SECRET || 'b8b925f5aa109b5f4c3b9de85a4696c1e9e2d4e6e7b35c8a4b2f3e1a8c6d9f2e',
-      businessShortCode: process.env.MPESA_SHORTCODE || '174379',
-      passkey: process.env.MPESA_PASSKEY || 'bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919',
-      environment: (process.env.MPESA_ENVIRONMENT as 'sandbox' | 'live') || 'sandbox'
+  private async getConfig(): Promise<MpesaConfig> {
+    const mpesaSettings = await settingsService.getMpesaSettings();
+    return {
+      consumerKey: mpesaSettings.consumerKey || 'bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919',
+      consumerSecret: mpesaSettings.consumerSecret || 'b8b925f5aa109b5f4c3b9de85a4696c1e9e2d4e6e7b35c8a4b2f3e1a8c6d9f2e',
+      businessShortCode: mpesaSettings.businessShortCode || '174379',
+      passkey: mpesaSettings.passkey || 'bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919',
+      environment: mpesaSettings.environment || 'sandbox'
     };
+  }
 
-    this.baseUrl = this.config.environment === 'sandbox' 
+  private async getBaseUrl(): Promise<string> {
+    const config = await this.getConfig();
+    return config.environment === 'sandbox' 
       ? 'https://sandbox.safaricom.co.ke'
       : 'https://api.safaricom.co.ke';
   }
 
   private async getAccessToken(): Promise<string> {
-    const auth = Buffer.from(`${this.config.consumerKey}:${this.config.consumerSecret}`).toString('base64');
+    const config = await this.getConfig();
+    const baseUrl = await this.getBaseUrl();
+    const auth = Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString('base64');
     
     try {
-      const response = await axios.get(`${this.baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+      const response = await axios.get(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
         headers: {
           'Authorization': `Basic ${auth}`
         }
@@ -71,15 +75,18 @@ class MpesaService {
     return `${year}${month}${day}${hour}${minute}${second}`;
   }
 
-  private generatePassword(timestamp: string): string {
-    const data = this.config.businessShortCode + this.config.passkey + timestamp;
+  private async generatePassword(timestamp: string): Promise<string> {
+    const config = await this.getConfig();
+    const data = config.businessShortCode + config.passkey + timestamp;
     return Buffer.from(data).toString('base64');
   }
 
   public async initiatePayment(request: MpesaPaymentRequest): Promise<MpesaPaymentResponse> {
+    const config = await this.getConfig();
+    const baseUrl = await this.getBaseUrl();
     const accessToken = await this.getAccessToken();
     const timestamp = this.generateTimestamp();
-    const password = this.generatePassword(timestamp);
+    const password = await this.generatePassword(timestamp);
 
     // Format phone number (ensure it starts with 254)
     let phoneNumber = request.phoneNumber.replace(/\D/g, '');
@@ -93,23 +100,24 @@ class MpesaService {
       phoneNumber = '254' + phoneNumber;
     }
 
+    const mpesaSettings = await settingsService.getMpesaSettings();
     const payload = {
-      BusinessShortCode: this.config.businessShortCode,
+      BusinessShortCode: config.businessShortCode,
       Password: password,
       Timestamp: timestamp,
       TransactionType: 'CustomerPayBillOnline',
       Amount: Math.round(request.amount / 100), // Convert from cents to KES
       PartyA: phoneNumber,
-      PartyB: this.config.businessShortCode,
+      PartyB: config.businessShortCode,
       PhoneNumber: phoneNumber,
-      CallBackURL: `${process.env.BASE_URL || 'https://your-app.replit.dev'}/api/mpesa/callback`,
+      CallBackURL: mpesaSettings.callbackUrl || `${process.env.BASE_URL || 'https://your-app.replit.dev'}/api/mpesa/callback`,
       AccountReference: request.accountReference,
       TransactionDesc: request.transactionDesc
     };
 
     try {
       const response = await axios.post(
-        `${this.baseUrl}/mpesa/stkpush/v1/processrequest`,
+        `${baseUrl}/mpesa/stkpush/v1/processrequest`,
         payload,
         {
           headers: {
@@ -127,12 +135,14 @@ class MpesaService {
   }
 
   public async queryPaymentStatus(checkoutRequestID: string): Promise<any> {
+    const config = await this.getConfig();
+    const baseUrl = await this.getBaseUrl();
     const accessToken = await this.getAccessToken();
     const timestamp = this.generateTimestamp();
-    const password = this.generatePassword(timestamp);
+    const password = await this.generatePassword(timestamp);
 
     const payload = {
-      BusinessShortCode: this.config.businessShortCode,
+      BusinessShortCode: config.businessShortCode,
       Password: password,
       Timestamp: timestamp,
       CheckoutRequestID: checkoutRequestID
@@ -140,7 +150,7 @@ class MpesaService {
 
     try {
       const response = await axios.post(
-        `${this.baseUrl}/mpesa/stkpushquery/v1/query`,
+        `${baseUrl}/mpesa/stkpushquery/v1/query`,
         payload,
         {
           headers: {

@@ -123,6 +123,27 @@ export default function Admin() {
     },
   });
 
+  // Fetch current settings
+  const { data: currentSettings } = useQuery({
+    queryKey: ["/api/admin/settings"],
+    enabled: isAuthenticated,
+  });
+
+  // Settings update mutation
+  const updateSettingsMutation = useMutation({
+    mutationFn: async (data: any) => {
+      const response = await apiRequest("POST", "/api/admin/settings", data);
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/settings"] });
+      toast({ title: "Settings updated successfully" });
+    },
+    onError: () => {
+      toast({ title: "Failed to update settings", variant: "destructive" });
+    },
+  });
+
   // Banner form
   const bannerForm = useForm({
     resolver: zodResolver(bannerFormSchema),
@@ -983,7 +1004,6 @@ export default function Admin() {
                         )}
                       />
                       <FormField
-                        ```text
                         control={bannerForm.control}
                         name="buttonLink"
                         render={({ field }) => (
@@ -1104,6 +1124,33 @@ export default function Admin() {
                 <CardTitle className="text-display">Global Settings</CardTitle>
               </CardHeader>
               <CardContent className="space-y-6">
+                <form onSubmit={(e) => {
+                  e.preventDefault();
+                  const formData = new FormData(e.target as HTMLFormElement);
+                  const settings = {
+                    store: {
+                      name: formData.get('storeName') as string,
+                      description: formData.get('storeDescription') as string,
+                      contactEmail: formData.get('contactEmail') as string,
+                      contactPhone: formData.get('contactPhone') as string,
+                    },
+                    mpesa: {
+                      consumerKey: formData.get('mpesaConsumerKey') as string,
+                      consumerSecret: formData.get('mpesaConsumerSecret') as string,
+                      businessShortCode: formData.get('mpesaBusinessShortCode') as string,
+                      passkey: formData.get('mpesaPasskey') as string,
+                      callbackUrl: formData.get('mpesaCallbackUrl') as string,
+                      enabled: formData.get('mpesaEnabled') === 'on',
+                      environment: formData.get('mpesaEnvironment') as 'sandbox' | 'live',
+                    },
+                    assistant: {
+                      name: formData.get('assistantName') as string,
+                      personality: formData.get('assistantPersonality') as string,
+                      enabled: formData.get('assistantEnabled') === 'on',
+                    }
+                  };
+                  updateSettingsMutation.mutate(settings);
+                }}>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <Card>
               <CardHeader>
@@ -1115,33 +1162,37 @@ export default function Admin() {
                   <Label htmlFor="storeName">Store Name</Label>
                   <Input
                     id="storeName"
+                    name="storeName"
                     placeholder="Lady Beauty"
-                    defaultValue="Lady Beauty"
+                    defaultValue={currentSettings?.store?.name || "Lady Beauty"}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="storeDescription">Store Description</Label>
                   <Textarea
                     id="storeDescription"
+                    name="storeDescription"
                     placeholder="Luxury lingerie collection..."
-                    defaultValue="Premium luxury lingerie collection for the modern woman"
+                    defaultValue={currentSettings?.store?.description || "Premium luxury lingerie collection for the modern woman"}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="contactEmail">Contact Email</Label>
                   <Input
                     id="contactEmail"
+                    name="contactEmail"
                     type="email"
                     placeholder="hello@ladybeauty.com"
-                    defaultValue="hello@ladybeauty.com"
+                    defaultValue={currentSettings?.store?.contactEmail || "hello@ladybeauty.com"}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="contactPhone">Contact Phone</Label>
                   <Input
                     id="contactPhone"
+                    name="contactPhone"
                     placeholder="+254 XXX XXX XXX"
-                    defaultValue="+254 700 000 000"
+                    defaultValue={currentSettings?.store?.contactPhone || "+254 700 000 000"}
                   />
                 </div>
               </CardContent>
@@ -1157,43 +1208,64 @@ export default function Admin() {
                   <Label htmlFor="mpesaConsumerKey">Consumer Key</Label>
                   <Input
                     id="mpesaConsumerKey"
+                    name="mpesaConsumerKey"
                     type="password"
                     placeholder="Enter M-Pesa Consumer Key"
+                    defaultValue={currentSettings?.mpesa?.consumerKey || ""}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="mpesaConsumerSecret">Consumer Secret</Label>
                   <Input
                     id="mpesaConsumerSecret"
+                    name="mpesaConsumerSecret"
                     type="password"
                     placeholder="Enter M-Pesa Consumer Secret"
+                    defaultValue={currentSettings?.mpesa?.consumerSecret || ""}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="mpesaBusinessShortCode">Business Short Code</Label>
                   <Input
                     id="mpesaBusinessShortCode"
+                    name="mpesaBusinessShortCode"
                     placeholder="174379"
-                    defaultValue="174379"
+                    defaultValue={currentSettings?.mpesa?.businessShortCode || "174379"}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="mpesaPasskey">Passkey</Label>
                   <Input
                     id="mpesaPasskey"
+                    name="mpesaPasskey"
                     type="password"
                     placeholder="Enter M-Pesa Passkey"
+                    defaultValue={currentSettings?.mpesa?.passkey || ""}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="mpesaCallbackUrl">Callback URL</Label>
                   <Input
                     id="mpesaCallbackUrl"
+                    name="mpesaCallbackUrl"
                     placeholder="https://your-domain.com/api/mpesa/callback"
+                    defaultValue={currentSettings?.mpesa?.callbackUrl || ""}
                   />
                 </div>
+                <div className="space-y-2">
+                  <Label htmlFor="mpesaEnvironment">Environment</Label>
+                  <Select name="mpesaEnvironment" defaultValue={currentSettings?.mpesa?.environment || "sandbox"}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select environment" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="sandbox">Sandbox</SelectItem>
+                      <SelectItem value="live">Live</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
                 <div className="flex items-center space-x-2">
-                  <Switch id="mpesaEnabled" defaultChecked />
+                  <Switch id="mpesaEnabled" name="mpesaEnabled" defaultChecked={currentSettings?.mpesa?.enabled || false} />
                   <Label htmlFor="mpesaEnabled">Enable M-Pesa Payments</Label>
                 </div>
               </CardContent>
@@ -1209,31 +1281,36 @@ export default function Admin() {
                   <Label htmlFor="assistantName">Assistant Name</Label>
                   <Input
                     id="assistantName"
+                    name="assistantName"
                     placeholder="Mrs.L"
-                    defaultValue="Mrs.L"
+                    defaultValue={currentSettings?.assistant?.name || "Mrs.L"}
                   />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="assistantPersonality">Personality</Label>
                   <Textarea
                     id="assistantPersonality"
+                    name="assistantPersonality"
                     placeholder="Describe the AI assistant's personality..."
-                    defaultValue="Sophisticated, helpful, and knowledgeable about luxury lingerie"
+                    defaultValue={currentSettings?.assistant?.personality || "Sophisticated, helpful, and knowledgeable about luxury lingerie"}
                   />
                 </div>
                 <div className="flex items-center space-x-2">
-                  <Switch id="assistantEnabled" defaultChecked />
+                  <Switch id="assistantEnabled" name="assistantEnabled" defaultChecked={currentSettings?.assistant?.enabled || false} />
                   <Label htmlFor="assistantEnabled">Enable AI Assistant</Label>
-                </div>
+                </div></div>
+
+                    <Button 
+                      type="submit" 
+                      className="btn-secondary"
+                      disabled={updateSettingsMutation.isPending}
+                    >
+                      {updateSettingsMutation.isPending ? "Updating..." : "Update Settings"}
+                    </Button>
+                  </form>
               </CardContent>
             </Card>
-          </div>
-
-                    <Button type="submit" className="btn-secondary">
-                      Update Settings
-                    </Button>
-                  
-              </CardContent>
+          </CardContent>
             </Card>
           </TabsContent>
         </Tabs>

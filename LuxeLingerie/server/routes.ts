@@ -420,47 +420,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Settings routes
   app.get("/api/admin/settings", async (req, res) => {
     try {
-      // In production, fetch from database/environment variables
-      const settings = {
-        store: {
-          name: process.env.STORE_NAME || "Lady Beauty",
-          description: process.env.STORE_DESCRIPTION || "Premium luxury lingerie collection for the modern woman",
-          contactEmail: process.env.CONTACT_EMAIL || "hello@ladybeauty.com",
-          contactPhone: process.env.CONTACT_PHONE || "+254 700 000 000"
-        },
+      const { settingsService } = await import('./services/settings');
+      const settings = await settingsService.getSettings();
+      
+      // Mask sensitive data
+      const safeSettings = {
+        ...settings,
         mpesa: {
-          consumerKey: process.env.MPESA_CONSUMER_KEY ? "****" : "",
-          consumerSecret: process.env.MPESA_CONSUMER_SECRET ? "****" : "",
-          businessShortCode: process.env.MPESA_BUSINESS_SHORT_CODE || "174379",
-          passkey: process.env.MPESA_PASSKEY ? "****" : "",
-          callbackUrl: process.env.MPESA_CALLBACK_URL || "",
-          enabled: !!(process.env.MPESA_CONSUMER_KEY && process.env.MPESA_CONSUMER_SECRET)
-        },
-        assistant: {
-          name: process.env.ASSISTANT_NAME || "Mrs.L",
-          personality: process.env.ASSISTANT_PERSONALITY || "Sophisticated, helpful, and knowledgeable about luxury lingerie",
-          enabled: !!process.env.OPENAI_API_KEY
+          ...settings.mpesa,
+          consumerKey: settings.mpesa.consumerKey ? "****" + settings.mpesa.consumerKey.slice(-4) : "",
+          consumerSecret: settings.mpesa.consumerSecret ? "****" + settings.mpesa.consumerSecret.slice(-4) : "",
+          passkey: settings.mpesa.passkey ? "****" + settings.mpesa.passkey.slice(-4) : "",
         }
       };
-      res.json(settings);
+      
+      res.json(safeSettings);
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch settings" });
     }
   });
 
-  app.post("/api/admin/settings", async (req, res) => {
+  app.post("/api/admin/settings", requireAdmin, async (req, res) => {
     try {
-      const settings = req.body;
-
-      // In production, save to database and update environment variables
-      // For now, we'll just acknowledge the settings
-      console.log("Settings updated:", settings);
+      const { settingsService } = await import('./services/settings');
+      const updatedSettings = await settingsService.saveSettings(req.body);
 
       res.json({ 
         message: "Settings updated successfully",
-        note: "In production, these would be saved to environment variables or database"
+        settings: updatedSettings
       });
     } catch (error) {
+      console.error('Settings update error:', error);
       res.status(500).json({ message: "Failed to update settings" });
     }
   });
