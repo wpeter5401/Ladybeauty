@@ -203,8 +203,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/chat", async (req, res) => {
     try {
       const { message, sessionId } = req.body;
+      console.log("Chat request received:", { message, sessionId });
+
       if (!message || !sessionId) {
-        return res.status(400).json({ message: "Message and sessionId are required" });
+        return res.status(400).json({ message: "Message and session ID are required" });
+      }
+
+      // Check if OpenAI API key is configured
+      if (!process.env.OPENAI_API_KEY) {
+        console.error("OpenAI API key not configured");
+        return res.json({
+          message: "Mrs.L is temporarily unavailable. Please check with admin that the OpenAI API key is configured.",
+          suggestions: ["Contact admin", "Try again later"],
+          shouldHandoffToWhatsApp: true,
+        });
       }
 
       // Get chat history
@@ -215,6 +227,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Get AI response
       const aiResponse = await getMrsLResponse(message, history, { currentProducts: products });
+      console.log("Mrs.L response:", aiResponse);
 
       // Save chat message
       await storage.saveChatMessage({
@@ -225,7 +238,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(aiResponse);
     } catch (error) {
-      res.status(500).json({ message: "Failed to process chat message" });
+      console.error("Chat error:", error);
+      res.status(500).json({ 
+        message: "Mrs.L is having trouble right now. Please try again in a moment.",
+        suggestions: ["Try again", "Contact WhatsApp support"],
+        shouldHandoffToWhatsApp: true,
+      });
     }
   });
 
@@ -422,7 +440,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { settingsService } = await import('./services/settings');
       const settings = await settingsService.getSettings();
-      
+
       // Mask sensitive data
       const safeSettings = {
         ...settings,
@@ -433,7 +451,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           passkey: settings.mpesa.passkey ? "****" + settings.mpesa.passkey.slice(-4) : "",
         }
       };
-      
+
       res.json(safeSettings);
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch settings" });

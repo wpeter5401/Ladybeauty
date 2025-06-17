@@ -43,13 +43,13 @@ export default function AIAssistant() {
         <Button
           className="w-16 h-16 rounded-full gradient-secondary luxury-shadow-lg hover:scale-110 transition-all duration-300"
           onClick={() => {
-          try {
-            console.log('Chat button clicked');
-            // Handle chat opening logic here
-          } catch (error) {
-            console.error('Chat open error:', error);
-          }
-        }}
+            try {
+              console.log('Chat button clicked');
+              setIsOpen(!isOpen);
+            } catch (error) {
+              console.error('Chat open error:', error);
+            }
+          }}
         >
           {isOpen ? (
             <X className="h-6 w-6" />
