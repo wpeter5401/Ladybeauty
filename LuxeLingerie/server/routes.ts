@@ -7,10 +7,70 @@ import {
   insertWishlistItemSchema, 
   insertChatMessageSchema,
   insertBannerSchema 
+
+// Configure multer for file uploads
+const uploadDir = path.join(process.cwd(), 'uploads');
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: async (req, file, cb) => {
+      try {
+        await fs.mkdir(uploadDir, { recursive: true });
+        cb(null, uploadDir);
+      } catch (error) {
+        cb(error, uploadDir);
+      }
+    },
+    filename: (req, file, cb) => {
+      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+      cb(null, file.fieldname + '-' + uniqueSuffix + path.extname(file.originalname));
+    }
+  }),
+  limits: {
+    fileSize: 5 * 1024 * 1024, // 5MB limit
+  },
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype.startsWith('image/')) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only image files are allowed'));
+    }
+  }
+});
+
+
 } from "@shared/schema";
 import multer from 'multer';
 import path from 'path';
 import { promises as fs } from 'fs';
+
+
+  app.post("/api/auth/register", async (req, res) => {
+    try {
+      const { username, password, phone } = req.body;
+
+      if (!username || !password) {
+        return res.status(400).json({ message: "Username and password are required" });
+      }
+
+      // Check if user already exists
+      const existingUser = await storage.getUserByUsername(username);
+      if (existingUser) {
+        return res.status(409).json({ message: "Username already exists" });
+      }
+
+      // Create new user
+      const user = await storage.createUser({ username, password, phone });
+      req.session.userId = user.id;
+
+      res.status(201).json({ 
+        user: { id: user.id, username: user.username, isAdmin: user.isAdmin } 
+      });
+    } catch (error) {
+      res.status(500).json({ message: "Registration failed" });
+    }
+  });
+
+
 
 declare module "express-session" {
   interface SessionData {
@@ -266,6 +326,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const suggestions = await getProductSearchSuggestions(query);
       res.json({ suggestions });
     } catch (error) {
+
+
+  // File upload route
+  app.post("/api/upload", requireAdmin, upload.single('image'), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: "No file uploaded" });
+      }
+
+      const imageUrl = `/uploads/${req.file.filename}`;
+      res.json({ imageUrl });
+    } catch (error) {
+      res.status(500).json({ message: "File upload failed" });
+    }
+  });
+
+  // Serve uploaded files
+  app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
+
+
       res.status(500).json({ message: "Failed to get search suggestions" });
     }
   });

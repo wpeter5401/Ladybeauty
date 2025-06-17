@@ -1,4 +1,3 @@
-
 import axios from 'axios';
 import { settingsService } from './settings';
 
@@ -26,6 +25,15 @@ interface MpesaPaymentResponse {
 }
 
 class MpesaService {
+  private baseUrl: string;
+  private consumerKey: string;
+  private consumerSecret: string;
+  private businessShortCode: string;
+  private passkey: string;
+  private callbackUrl: string;
+  private accessToken?: string;
+  private tokenExpiry?: Date;
+
   private async getConfig(): Promise<MpesaConfig> {
     const mpesaSettings = await settingsService.getMpesaSettings();
     return {
@@ -45,18 +53,26 @@ class MpesaService {
   }
 
   private async getAccessToken(): Promise<string> {
+    if (this.accessToken && this.tokenExpiry && this.tokenExpiry > new Date()) {
+      return this.accessToken;
+    }
+
     const config = await this.getConfig();
     const baseUrl = await this.getBaseUrl();
     const auth = Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString('base64');
-    
+
     try {
       const response = await axios.get(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
         headers: {
           'Authorization': `Basic ${auth}`
         }
       });
-      
-      return response.data.access_token;
+
+      this.accessToken = response.data.access_token;
+      // Assuming the token expires in 3600 seconds as per Safaricom's documentation
+      this.tokenExpiry = new Date(new Date().getTime() + 3600 * 1000); 
+
+      return this.accessToken;
     } catch (error) {
       console.error('Failed to get M-Pesa access token:', error);
       throw new Error('Failed to authenticate with M-Pesa');
@@ -71,7 +87,7 @@ class MpesaService {
     const hour = String(now.getHours()).padStart(2, '0');
     const minute = String(now.getMinutes()).padStart(2, '0');
     const second = String(now.getSeconds()).padStart(2, '0');
-    
+
     return `${year}${month}${day}${hour}${minute}${second}`;
   }
 
