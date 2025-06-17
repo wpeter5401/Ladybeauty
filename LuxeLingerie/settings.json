@@ -1,0 +1,22 @@
+{
+  "store": {
+    "name": "Lady Beauty",
+    "description": "Premium luxury lingerie collection for the modern woman",
+    "contactEmail": "hello@ladybeauty.com",
+    "contactPhone": "+254 700 000 000"
+  },
+  "mpesa": {
+    "consumerKey": "",
+    "consumerSecret": "",
+    "businessShortCode": "174379",
+    "passkey": "",
+    "callbackUrl": "https://your-app.replit.dev/api/mpesa/callback",
+    "enabled": false,
+    "environment": "sandbox"
+  },
+  "assistant": {
+    "name": "Mrs.L",
+    "personality": "Sophisticated, helpful, and knowledgeable about luxury lingerie",
+    "enabled": true
+  }
+}
