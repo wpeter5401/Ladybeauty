@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -262,18 +261,18 @@ export default function Admin() {
     const uploadPromises = Array.from(files).map(async (file) => {
       const formData = new FormData();
       formData.append('image', file);
-      
+
       try {
         // Upload to server endpoint that handles Replit Object Storage
         const response = await fetch('/api/upload/image', {
           method: 'POST',
           body: formData,
         });
-        
+
         if (!response.ok) {
           throw new Error('Upload failed');
         }
-        
+
         const data = await response.json();
         return data.url;
       } catch (error) {
@@ -286,7 +285,7 @@ export default function Admin() {
     const urls = await Promise.all(uploadPromises);
     const validUrls = urls.filter(url => url !== null) as string[];
     setUploadedImages(prev => [...prev, ...validUrls]);
-    
+
     const currentImages = productForm.getValues('images') || [];
     productForm.setValue('images', [...currentImages, ...validUrls]);
   };
@@ -299,7 +298,7 @@ export default function Admin() {
     const text = await file.text();
     const lines = text.split('\n');
     const headers = lines[0].split(',').map(h => h.trim());
-    
+
     const products = lines.slice(1).map(line => {
       const values = line.split(',');
       const product: any = {};
@@ -326,13 +325,13 @@ export default function Admin() {
           inStock: product.inStock !== 'false',
           featured: product.featured === 'true',
         };
-        
+
         await createProductMutation.mutateAsync(productData);
       } catch (error) {
         console.error('Failed to import product:', product.name, error);
       }
     }
-    
+
     toast({ title: `Imported ${products.length} products from CSV` });
   };
 
@@ -516,7 +515,7 @@ export default function Admin() {
                           </FormItem>
                         )}
                       />
-                      
+
                       <FormField
                         control={productForm.control}
                         name="category"
@@ -566,7 +565,7 @@ export default function Admin() {
                           </FormItem>
                         )}
                       />
-                      
+
                       <FormField
                         control={productForm.control}
                         name="salePrice"
@@ -581,7 +580,7 @@ export default function Admin() {
                         )}
                       />
 
-                      
+
                     </div>
 
                     <FormField
@@ -820,7 +819,7 @@ export default function Admin() {
                       )}
                     />
 
-                    
+
 
                     <div className="flex items-center space-x-4">
                       <FormField
@@ -984,6 +983,7 @@ export default function Admin() {
                         )}
                       />
                       <FormField
+                        ```text
                         control={bannerForm.control}
                         name="buttonLink"
                         render={({ field }) => (
@@ -1103,158 +1103,136 @@ export default function Admin() {
               <CardHeader>
                 <CardTitle className="text-display">Global Settings</CardTitle>
               </CardHeader>
-              <CardContent>
-                <Form {...settingsForm}>
-                  <form 
-                    onSubmit={settingsForm.handleSubmit((data) => {
-                      toast({ title: "Settings updated successfully" });
-                    })} 
-                    className="space-y-4"
-                  >
-                    <FormField
-                      control={settingsForm.control}
-                      name="whatsappNumber"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Business WhatsApp Number</FormLabel>
-                          <FormControl>
-                            <Input {...field} placeholder="+254700000000" />
-                          </FormControl>
-                          <p className="text-sm text-muted-foreground">
-                            This number will be used by Mrs.L for chat redirects and customer support
-                          </p>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
+              <CardContent className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>Store Settings</CardTitle>
+                <CardDescription>Configure your store information</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="storeName">Store Name</Label>
+                  <Input
+                    id="storeName"
+                    placeholder="Lady Beauty"
+                    defaultValue="Lady Beauty"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="storeDescription">Store Description</Label>
+                  <Textarea
+                    id="storeDescription"
+                    placeholder="Luxury lingerie collection..."
+                    defaultValue="Premium luxury lingerie collection for the modern woman"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="contactEmail">Contact Email</Label>
+                  <Input
+                    id="contactEmail"
+                    type="email"
+                    placeholder="hello@ladybeauty.com"
+                    defaultValue="hello@ladybeauty.com"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="contactPhone">Contact Phone</Label>
+                  <Input
+                    id="contactPhone"
+                    placeholder="+254 XXX XXX XXX"
+                    defaultValue="+254 700 000 000"
+                  />
+                </div>
+              </CardContent>
+            </Card>
 
-                    {/* Social Links */}
-                    <div className="space-y-2">
-                      <Label>Social Media Links</Label>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <FormField
-                          control={settingsForm.control}
-                          name="socialLinks.instagram"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Instagram</FormLabel>
-                              <FormControl>
-                                <Input {...field} placeholder="https://instagram.com/ladybeautyke" />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={settingsForm.control}
-                          name="socialLinks.facebook"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Facebook</FormLabel>
-                              <FormControl>
-                                <Input {...field} placeholder="https://facebook.com/ladybeautyke" />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={settingsForm.control}
-                          name="socialLinks.twitter"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Twitter</FormLabel>
-                              <FormControl>
-                                <Input {...field} placeholder="https://twitter.com/ladybeautyke" />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    </div>
+            <Card>
+              <CardHeader>
+                <CardTitle>M-Pesa Configuration</CardTitle>
+                <CardDescription>Configure M-Pesa payment settings</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="mpesaConsumerKey">Consumer Key</Label>
+                  <Input
+                    id="mpesaConsumerKey"
+                    type="password"
+                    placeholder="Enter M-Pesa Consumer Key"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="mpesaConsumerSecret">Consumer Secret</Label>
+                  <Input
+                    id="mpesaConsumerSecret"
+                    type="password"
+                    placeholder="Enter M-Pesa Consumer Secret"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="mpesaBusinessShortCode">Business Short Code</Label>
+                  <Input
+                    id="mpesaBusinessShortCode"
+                    placeholder="174379"
+                    defaultValue="174379"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="mpesaPasskey">Passkey</Label>
+                  <Input
+                    id="mpesaPasskey"
+                    type="password"
+                    placeholder="Enter M-Pesa Passkey"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="mpesaCallbackUrl">Callback URL</Label>
+                  <Input
+                    id="mpesaCallbackUrl"
+                    placeholder="https://your-domain.com/api/mpesa/callback"
+                  />
+                </div>
+                <div className="flex items-center space-x-2">
+                  <Switch id="mpesaEnabled" defaultChecked />
+                  <Label htmlFor="mpesaEnabled">Enable M-Pesa Payments</Label>
+                </div>
+              </CardContent>
+            </Card>
 
-                    {/* Company Info */}
-                    <div className="space-y-4">
-                      <Label>Company Information</Label>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <FormField
-                          control={settingsForm.control}
-                          name="companyInfo.name"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Company Name</FormLabel>
-                              <FormControl>
-                                <Input {...field} placeholder="Lady Beauty" />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={settingsForm.control}
-                          name="companyInfo.tagline"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Tagline</FormLabel>
-                              <FormControl>
-                                <Input {...field} placeholder="Unveiling Confidence & Elegance" />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={settingsForm.control}
-                          name="companyInfo.email"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Email</FormLabel>
-                              <FormControl>
-                                <Input {...field} placeholder="hello@ladybeauty.co.ke" />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={settingsForm.control}
-                          name="companyInfo.phone"
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>Phone</FormLabel>
-                              <FormControl>
-                                <Input {...field} placeholder="+254700000000" />
-                              </FormControl>
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                      <FormField
-                        control={settingsForm.control}
-                        name="companyInfo.description"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Description</FormLabel>
-                            <FormControl>
-                              <Textarea {...field} placeholder="Celebrating confidence and elegance..." />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={settingsForm.control}
-                        name="companyInfo.address"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Address</FormLabel>
-                            <FormControl>
-                              <Input {...field} placeholder="Nairobi, Kenya" />
-                            </FormControl>
-                          </FormItem>
-                        )}
-                      />
-                    </div>
+            <Card>
+              <CardHeader>
+                <CardTitle>AI Assistant</CardTitle>
+                <CardDescription>Configure Mrs.L AI assistant</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="assistantName">Assistant Name</Label>
+                  <Input
+                    id="assistantName"
+                    placeholder="Mrs.L"
+                    defaultValue="Mrs.L"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="assistantPersonality">Personality</Label>
+                  <Textarea
+                    id="assistantPersonality"
+                    placeholder="Describe the AI assistant's personality..."
+                    defaultValue="Sophisticated, helpful, and knowledgeable about luxury lingerie"
+                  />
+                </div>
+                <div className="flex items-center space-x-2">
+                  <Switch id="assistantEnabled" defaultChecked />
+                  <Label htmlFor="assistantEnabled">Enable AI Assistant</Label>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
 
                     <Button type="submit" className="btn-secondary">
                       Update Settings
                     </Button>
-                  </form>
-                </Form>
+                  
               </CardContent>
             </Card>
           </TabsContent>
@@ -1263,3 +1241,5 @@ export default function Admin() {
     </div>
   );
 }
+import { Switch } from "@/components/ui/switch"
+import { CardDescription } from "@/components/ui/card"

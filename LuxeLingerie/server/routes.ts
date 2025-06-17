@@ -311,7 +311,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Import M-Pesa service dynamically
       const { mpesaService } = await import('./services/mpesa');
-      
+
       const response = await mpesaService.initiatePayment({
         phoneNumber,
         amount: Math.round(amount), // Ensure it's an integer
@@ -353,28 +353,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/mpesa/callback", async (req, res) => {
     try {
       console.log('M-Pesa callback received:', JSON.stringify(req.body, null, 2));
-      
+
       // Process the callback data
       const { Body } = req.body;
       if (Body && Body.stkCallback) {
         const { ResultCode, ResultDesc, CallbackMetadata } = Body.stkCallback;
-        
+
         if (ResultCode === 0) {
           // Payment successful
           console.log('Payment successful:', ResultDesc);
-          
+
           // Here you would typically:
           // 1. Update order status in database
           // 2. Send confirmation SMS/email
           // 3. Update inventory
-          
+
           // For now, just log the successful payment
           if (CallbackMetadata && CallbackMetadata.Item) {
             const metadata = CallbackMetadata.Item.reduce((acc: any, item: any) => {
               acc[item.Name] = item.Value;
               return acc;
             }, {});
-            
+
             console.log('Payment metadata:', metadata);
           }
         } else {
@@ -382,12 +382,86 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.log('Payment failed:', ResultDesc);
         }
       }
-      
+
       // Always respond with success to M-Pesa
       res.json({ ResultCode: 0, ResultDesc: "Success" });
     } catch (error) {
       console.error('M-Pesa callback error:', error);
       res.json({ ResultCode: 1, ResultDesc: "Error processing callback" });
+    }
+  });
+
+  // Admin routes
+  app.get("/api/admin/stats", async (req, res) => {
+    try {
+      // Mock data for now - replace with actual database queries
+      const stats = {
+        totalProducts: 45,
+        totalOrders: 128,
+        totalRevenue: 45600,
+        totalCustomers: 89,
+        recentOrders: [
+          { id: 1, customer: "Jane Doe", amount: 1200, status: "completed" },
+          { id: 2, customer: "Mary Smith", amount: 800, status: "pending" },
+          { id: 3, customer: "Alice Johnson", amount: 1500, status: "processing" },
+        ],
+        topProducts: [
+          { name: "Silk Lace Bra Set", sales: 25, revenue: 7500 },
+          { name: "Cotton Comfort Set", sales: 18, revenue: 3600 },
+          { name: "Luxury Nightwear", sales: 15, revenue: 9000 },
+        ]
+      };
+      res.json(stats);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch admin stats" });
+    }
+  });
+
+  // Settings routes
+  app.get("/api/admin/settings", async (req, res) => {
+    try {
+      // In production, fetch from database/environment variables
+      const settings = {
+        store: {
+          name: process.env.STORE_NAME || "Lady Beauty",
+          description: process.env.STORE_DESCRIPTION || "Premium luxury lingerie collection for the modern woman",
+          contactEmail: process.env.CONTACT_EMAIL || "hello@ladybeauty.com",
+          contactPhone: process.env.CONTACT_PHONE || "+254 700 000 000"
+        },
+        mpesa: {
+          consumerKey: process.env.MPESA_CONSUMER_KEY ? "****" : "",
+          consumerSecret: process.env.MPESA_CONSUMER_SECRET ? "****" : "",
+          businessShortCode: process.env.MPESA_BUSINESS_SHORT_CODE || "174379",
+          passkey: process.env.MPESA_PASSKEY ? "****" : "",
+          callbackUrl: process.env.MPESA_CALLBACK_URL || "",
+          enabled: !!(process.env.MPESA_CONSUMER_KEY && process.env.MPESA_CONSUMER_SECRET)
+        },
+        assistant: {
+          name: process.env.ASSISTANT_NAME || "Mrs.L",
+          personality: process.env.ASSISTANT_PERSONALITY || "Sophisticated, helpful, and knowledgeable about luxury lingerie",
+          enabled: !!process.env.OPENAI_API_KEY
+        }
+      };
+      res.json(settings);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch settings" });
+    }
+  });
+
+  app.post("/api/admin/settings", async (req, res) => {
+    try {
+      const settings = req.body;
+
+      // In production, save to database and update environment variables
+      // For now, we'll just acknowledge the settings
+      console.log("Settings updated:", settings);
+
+      res.json({ 
+        message: "Settings updated successfully",
+        note: "In production, these would be saved to environment variables or database"
+      });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update settings" });
     }
   });
 
