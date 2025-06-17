@@ -1298,7 +1298,10 @@ export default function Admin() {
                 <div className="flex items-center space-x-2">
                   <Switch id="assistantEnabled" name="assistantEnabled" defaultChecked={currentSettings?.assistant?.enabled || false} />
                   <Label htmlFor="assistantEnabled">Enable AI Assistant</Label>
-                </div></div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
 
                     <Button 
                       type="submit" 
@@ -1309,8 +1312,6 @@ export default function Admin() {
                     </Button>
                   </form>
               </CardContent>
-            </Card>
-          </CardContent>
             </Card>
           </TabsContent>
         </Tabs>
