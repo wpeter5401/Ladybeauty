@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -153,8 +152,8 @@ export default function FiltersSidebar({ filters, onFilterChange }: FiltersSideb
             <AccordionContent className="px-6 pb-4">
               <div className="space-y-4">
                 <div className="flex justify-between text-sm text-muted-foreground">
-                  <span>KSh {priceRange[0] / 100}</span>
-                  <span>KSh {priceRange[1] / 100}</span>
+                  <span>KSh {priceRange[0]}</span>
+                  <span>KSh {priceRange[1]}</span>
                 </div>
                 <Slider
                   value={priceRange}

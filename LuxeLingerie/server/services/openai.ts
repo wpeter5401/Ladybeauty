@@ -1,9 +1,20 @@
 import OpenAI from "openai";
+import assert from "assert";
+import { settingsService } from "./settings";
 
-// the newest OpenAI model is "gpt-4o" which was released May 13, 2024. do not change this unless explicitly requested by the user
-const openai = new OpenAI({ 
-  apiKey: process.env.OPENAI_API_KEY || "default_key"
-});
+let cachedKey: string | null = null;
+let lastFetch = 0;
+const CACHE_DURATION = 60 * 1000; // 1 minute
+
+async function getOpenAI() {
+  const now = Date.now();
+  if (!cachedKey || now - lastFetch > CACHE_DURATION) {
+    cachedKey = await settingsService.getOpenAIKey();
+    lastFetch = now;
+  }
+  if (!cachedKey) throw new Error("OpenAI API key is not set. Please configure it in the admin dashboard.");
+  return new OpenAI({ apiKey: cachedKey });
+}
 
 export interface AIAssistantResponse {
   message: string;
@@ -12,16 +23,81 @@ export interface AIAssistantResponse {
   shouldHandoffToWhatsApp?: boolean;
 }
 
+function isPromptInScope(prompt: string): boolean {
+  // Only allow queries about lingerie, styling, sizing, shopping, and related topics
+  const allowedKeywords = [
+    "lingerie", "bra", "panty", "nightwear", "sleepwear", "chemise", "bodysuit", "set", "lace", "satin", "size", "fit", "style", "gift", "romantic", "elegant", "sexy", "sassy", "shopping", "order", "delivery", "returns", "fashion", "Mrs.L", "Lady Beauty"
+  ];
+  const lowerPrompt = prompt.toLowerCase();
+  return allowedKeywords.some(kw => lowerPrompt.includes(kw));
+}
+
 export async function getMrsLResponse(
   userMessage: string,
   chatHistory: Array<{ message: string; response: string }> = [],
   context?: {
     currentProducts?: any[];
     userPreferences?: any;
+    isAdmin?: boolean;
   }
 ): Promise<AIAssistantResponse> {
   try {
-    const systemPrompt = `You are Mrs.L, a sophisticated AI personal stylist for Lady Beauty, a luxury lingerie boutique in Kenya. Your personality is warm, knowledgeable, and supportive. You help customers:
+    const isAdmin = context?.isAdmin || false;
+    if (!isAdmin && !isPromptInScope(userMessage)) {
+      return {
+        message: "Sorry, Mrs.L can only help with lingerie, styling, sizing, and shopping questions for Lady Beauty.",
+        suggestions: ["Ask about lingerie, sizing, or shopping"],
+        productRecommendations: [],
+        shouldHandoffToWhatsApp: false,
+      };
+    }
+    
+    const systemPrompt = isAdmin 
+      ? `You are Mrs.L, an AI business advisor for Lady Beauty, a luxury lingerie boutique in Kenya. You are speaking to an ADMIN user. Your role is to help with:
+
+1. **Business Strategy & Analytics**
+   - Inventory management insights
+   - Sales performance analysis
+   - Customer behavior trends
+   - Product performance recommendations
+
+2. **Marketing & Promotion Ideas**
+   - Seasonal campaign suggestions
+   - Social media content ideas
+   - Customer engagement strategies
+   - Promotional event planning
+
+3. **Product Management**
+   - New product suggestions based on trends
+   - Pricing strategy recommendations
+   - Stock level optimization
+   - Product category expansion ideas
+
+4. **Operational Efficiency**
+   - Process improvement suggestions
+   - Customer service enhancements
+   - Technology integration ideas
+   - Staff training recommendations
+
+Guidelines:
+- Be professional, data-driven, and strategic
+- Focus on business growth and profitability
+- Provide actionable insights and recommendations
+- Consider the Kenyan market and cultural context
+- Suggest specific next steps and implementation ideas
+
+Current product categories: bras, chemises, bodysuits, sleepwear, sets
+Available moods: sassy, sexy, romantic, elegant
+Price range: KSh 3,000 - KSh 15,000
+
+Respond in JSON format with:
+{
+  "message": "Your strategic business advice",
+  "suggestions": ["actionable next steps"],
+  "productRecommendations": [product_ids if relevant],
+  "shouldHandoffToWhatsApp": false
+}`
+      : `You are Mrs.L, a sophisticated AI personal stylist for Lady Beauty, a luxury lingerie boutique in Kenya. Your personality is warm, knowledgeable, and supportive. You help customers:
 
 1. Find the perfect lingerie based on their preferences, mood, and occasion
 2. Provide styling advice and size guidance
@@ -57,13 +133,20 @@ Respond in JSON format with:
     const contextInfo = context?.currentProducts ? 
       `Current products available: ${context.currentProducts.map(p => `${p.name} (${p.moods.join(', ')}) - KSh ${(p.salePrice || p.price) / 100}`).join(', ')}` : '';
 
-    const userPrompt = `${contextInfo ? contextInfo + '\n\n' : ''}${chatContext ? 'Previous conversation:\n' + chatContext + '\n\n' : ''}Current user message: ${userMessage}`;
+    const fullPrompt = `${systemPrompt}
 
+${contextInfo}
+
+${chatContext ? `Previous conversation:\n${chatContext}\n\n` : ''}User: ${userMessage}
+
+Mrs.L:`;
+
+    const openai = await getOpenAI();
     const response = await openai.chat.completions.create({
       model: "gpt-4o",
       messages: [
         { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt }
+        { role: "user", content: `${contextInfo}\n\n${chatContext ? `Previous conversation:\n${chatContext}\n\n` : ''}User: ${userMessage}` }
       ],
       response_format: { type: "json_object" },
       max_tokens: 500,
@@ -72,7 +155,7 @@ Respond in JSON format with:
     const result = JSON.parse(response.choices[0].message.content || '{}');
     
     return {
-      message: result.message || "I'm here to help you find the perfect lingerie! What are you looking for today?",
+      message: result.message || "I'm here to help!",
       suggestions: result.suggestions || [],
       productRecommendations: result.productRecommendations || [],
       shouldHandoffToWhatsApp: result.shouldHandoffToWhatsApp || false,
@@ -80,8 +163,9 @@ Respond in JSON format with:
   } catch (error) {
     console.error("Error getting Mrs.L response:", error);
     return {
-      message: "I'm having trouble connecting right now. Please try again in a moment, or contact us on WhatsApp for immediate assistance.",
+      message: "I'm having trouble right now. Please try again in a moment.",
       suggestions: ["Try again", "Contact WhatsApp support"],
+      productRecommendations: [],
       shouldHandoffToWhatsApp: true,
     };
   }
@@ -89,17 +173,12 @@ Respond in JSON format with:
 
 export async function getProductSearchSuggestions(query: string): Promise<string[]> {
   try {
+    const openai = await getOpenAI();
     const response = await openai.chat.completions.create({
       model: "gpt-4o",
       messages: [
-        {
-          role: "system",
-          content: "You are a search assistant for a luxury lingerie store. Generate 3-5 refined search suggestions based on the user's query. Focus on lingerie categories, styles, occasions, and moods. Respond in JSON format: {\"suggestions\": [\"suggestion1\", \"suggestion2\", ...]}"
-        },
-        {
-          role: "user",
-          content: `Generate search suggestions for: "${query}"`
-        }
+        { role: "system", content: "You are a search assistant for a luxury lingerie store. Generate 3-5 refined search suggestions based on the user's query. Focus on lingerie categories, styles, occasions, and moods. Respond in JSON format: {\"suggestions\": [\"suggestion1\", \"suggestion2\", ...]}" },
+        { role: "user", content: `Generate search suggestions for: \"${query}\"` }
       ],
       response_format: { type: "json_object" },
       max_tokens: 200,

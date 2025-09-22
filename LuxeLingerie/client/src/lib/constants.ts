@@ -32,8 +32,8 @@ export const COLOR_OPTIONS = [
   { name: "Silver", value: "silver", hex: "#9CA3AF" },
 ];
 
-// Price range in cents (KSh)
-export const PRICE_RANGE: [number, number] = [200000, 1500000]; // KSh 2,000 - KSh 15,000
+// Price range in KSh (whole numbers)
+export const PRICE_RANGE: [number, number] = [2000, 15000];
 
 // Product categories
 export const PRODUCT_CATEGORIES = [
@@ -136,14 +136,14 @@ export const SHIPPING_OPTIONS = [
     id: "express",
     name: "Express Delivery",
     description: "1-2 business days",
-    price: 50000, // KSh 500
+    price: 500, // KSh 500
     estimatedDays: "1-2",
   },
   {
     id: "same-day",
     name: "Same Day Delivery",
     description: "Within Nairobi CBD",
-    price: 100000, // KSh 1,000
+    price: 1000, // KSh 1,000
     estimatedDays: "Same day",
     restricted: true, // Only for certain areas
   },

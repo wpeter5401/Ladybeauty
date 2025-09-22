@@ -57,11 +57,11 @@ export function PhoneSignupModal({ open, onClose, onSuccess }: PhoneSignupModalP
               WhatsApp/Phone Number
             </label>
             <Input
-              id="phone"
               type="tel"
-              placeholder="07XXXXXXXX or +254XXXXXXXX"
+              id="phone-signup"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
+              placeholder="e.g., +254 700 000 000"
               required
             />
             <p className="text-xs text-muted-foreground mt-1">

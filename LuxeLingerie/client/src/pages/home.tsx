@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Eye, Grid, List } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Eye, Grid, List, Filter } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useProducts } from "@/hooks/use-products";
@@ -16,7 +16,6 @@ import ProductCard from "@/components/product-card";
 import QuickViewModal from "@/components/quick-view-modal";
 import SearchOverlay from "@/components/search-overlay";
 import AIAssistant from "@/components/ai-assistant";
-import MobileNavigation from "@/components/mobile-navigation";
 import CartModal from "@/components/cart-modal";
 import Footer from "@/components/footer";
 
@@ -35,6 +34,11 @@ export default function Home() {
   const [quickViewOpen, setQuickViewOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, []);
 
   const handleFilterChange = (newFilters: ProductFilters) => {
     setFilters(prev => ({ ...prev, ...newFilters }));
@@ -47,14 +51,22 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-background">
-      <Header onSearchOpen={() => setSearchOpen(true)} />
-
+      <Header onSearchOpen={() => setSearchOpen(true)} onFilterOpen={() => setFiltersOpen(true)} />
       <HeroSection />
-
+      {/* Filters Sidebar as modal on mobile, sidebar on desktop */}
+      {filtersOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex lg:hidden" onClick={() => setFiltersOpen(false)}>
+          <div className="bg-white w-4/5 max-w-xs h-full p-4 relative" onClick={e => e.stopPropagation()}>
+            <Button className="absolute top-2 right-2" size="icon" variant="ghost" onClick={() => setFiltersOpen(false)} aria-label="Close Filters">✕</Button>
+            <FiltersSidebar filters={filters} onFilterChange={handleFilterChange} />
+            <Button className="mt-4 w-full" onClick={() => setFiltersOpen(false)}>Apply Filters</Button>
+          </div>
+        </div>
+      )}
       <section id="products" className="py-16 bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col lg:flex-row gap-8">
-            <div className="lg:w-1/4">
+            <div className="hidden lg:block lg:w-1/4">
               <FiltersSidebar filters={filters} onFilterChange={handleFilterChange} />
             </div>
             <div className="lg:w-3/4">
@@ -66,20 +78,14 @@ export default function Home() {
           </div>
         </div>
       </section>
-
       <Footer />
-
-      <AIAssistant />
-      <MobileNavigation onSearchOpen={() => setSearchOpen(true)} />
-
       <SearchOverlay 
         open={searchOpen} 
         onClose={() => setSearchOpen(false)}
         onSearch={(query) => handleFilterChange({ search: query })}
       />
-
       <QuickViewModal 
-        product={selectedProduct}
+        product={selectedProduct ? { ...selectedProduct, in_stock: (selectedProduct as any).in_stock ?? (selectedProduct as any).inStock ?? false } : null}
         open={quickViewOpen}
         onClose={() => setQuickViewOpen(false)}
         onChatOpen={() => setChatOpen(true)}

@@ -1,12 +1,21 @@
 import type { Express, Request } from "express";
+import express from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { supabaseProductService } from "./services/supabase";
 import { getMrsLResponse, getProductSearchSuggestions } from "./services/openai";
 import { 
   insertProductSchema, 
   insertWishlistItemSchema, 
   insertChatMessageSchema,
   insertBannerSchema 
+} from "@shared/schema";
+import multer from 'multer';
+import path from 'path';
+import { promises as fs } from 'fs';
+import { supabase } from "./services/supabase";
+import * as supabaseBanners from "./services/supabase-banners";
+import { settingsService } from './services/settings';
 
 // Configure multer for file uploads
 const uploadDir = path.join(process.cwd(), 'uploads');
@@ -17,7 +26,7 @@ const upload = multer({
         await fs.mkdir(uploadDir, { recursive: true });
         cb(null, uploadDir);
       } catch (error) {
-        cb(error, uploadDir);
+        cb(error as Error, uploadDir);
       }
     },
     filename: (req, file, cb) => {
@@ -37,13 +46,60 @@ const upload = multer({
   }
 });
 
+declare module "express-session" {
+  interface SessionData {
+    userId: number;
+  }
+}
 
-} from "@shared/schema";
-import multer from 'multer';
-import path from 'path';
-import { promises as fs } from 'fs';
+export async function registerRoutes(app: Express): Promise<Server> {
+  // Authentication middleware
+  const requireAuth = (req: Request & { session: { userId?: number } }, res: any, next: any) => {
+    if (!req.session.userId) {
+      return res.status(401).json({ message: "Authentication required" });
+    }
+    next();
+  };
 
+  const requireAdmin = async (req: any, res: any, next: any) => {
+    try {
+      // Get the authorization header
+      const authHeader = req.headers.authorization;
+      if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({ message: "Authentication required" });
+      }
 
+      const token = authHeader.substring(7);
+      
+      // Verify the JWT token with Supabase
+      const { data: { user }, error } = await supabase.auth.getUser(token);
+      
+      if (error || !user) {
+        return res.status(401).json({ message: "Invalid token" });
+      }
+
+      // Check if user is admin by looking up in user_profiles table
+      const { data: profile, error: profileError } = await supabase
+        .from('user_profiles')
+        .select('is_admin')
+        .eq('id', user.id)
+        .single();
+
+      if (profileError || !profile?.is_admin) {
+        return res.status(403).json({ message: "Admin access required" });
+      }
+
+      // Add user info to request for later use
+      req.user = user;
+      req.isAdmin = true;
+      next();
+    } catch (error) {
+      console.error('Admin check error:', error);
+      return res.status(500).json({ message: "Authentication error" });
+    }
+  };
+
+  // Auth routes
   app.post("/api/auth/register", async (req, res) => {
     try {
       const { username, password, phone } = req.body;
@@ -70,36 +126,6 @@ import { promises as fs } from 'fs';
     }
   });
 
-
-
-declare module "express-session" {
-  interface SessionData {
-    userId: number;
-  }
-}
-
-export async function registerRoutes(app: Express): Promise<Server> {
-  // Authentication middleware
-  const requireAuth = (req: Request & { session: { userId?: number } }, res: any, next: any) => {
-    if (!req.session.userId) {
-      return res.status(401).json({ message: "Authentication required" });
-    }
-    next();
-  };
-
-  const requireAdmin = async (req: any, res: any, next: any) => {
-    if (!req.session.userId) {
-      return res.status(401).json({ message: "Authentication required" });
-    }
-
-    const user = await storage.getUser(req.session.userId);
-    if (!user?.isAdmin) {
-      return res.status(403).json({ message: "Admin access required" });
-    }
-    next();
-  };
-
-  // Auth routes
   app.post("/api/auth/login", async (req, res) => {
     try {
       const { username, password, phone } = req.body;
@@ -147,7 +173,170 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return res.status(404).json({ message: "User not found" });
     }
 
-    res.json({ user: { id: user.id, username: user.username, isAdmin: user.isAdmin } });
+    res.json({ 
+      user: { 
+        id: user.id, 
+        username: user.username, 
+        phone: user.phone,
+        isAdmin: user.isAdmin,
+        allowMarketingUpdates: user.allowMarketingUpdates
+      } 
+    });
+  });
+
+  // Profile routes
+  app.put("/api/profile", requireAuth, async (req: any, res) => {
+    try {
+      const { username, phone, allowMarketingUpdates } = req.body;
+      const updates: any = {};
+      
+      if (username !== undefined) updates.username = username;
+      if (phone !== undefined) updates.phone = phone;
+      if (allowMarketingUpdates !== undefined) updates.allowMarketingUpdates = allowMarketingUpdates;
+
+      const updatedUser = await storage.updateUser(req.session.userId!, updates);
+      if (!updatedUser) {
+        return res.status(404).json({ message: "User not found" });
+      }
+
+      res.json({ 
+        user: { 
+          id: updatedUser.id, 
+          username: updatedUser.username, 
+          phone: updatedUser.phone,
+          isAdmin: updatedUser.isAdmin,
+          allowMarketingUpdates: updatedUser.allowMarketingUpdates
+        } 
+      });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update profile" });
+    }
+  });
+
+  // Phone verification routes
+  app.post("/api/auth/send-otp", async (req, res) => {
+    try {
+      const { phone } = req.body;
+      
+      if (!phone) {
+        return res.status(400).json({ message: "Phone number is required" });
+      }
+
+      // Validate phone format (07XXXXXXXX or +2547XXXXXXXX)
+      const phoneRegex = /^(07\d{8}|\+2547\d{8})$/;
+      if (!phoneRegex.test(phone)) {
+        return res.status(400).json({ 
+          message: "Invalid phone format. Use 07XXXXXXXX or +2547XXXXXXXX" 
+        });
+      }
+
+      // In a real app, you would send OTP via WhatsApp/SMS here
+      // For demo purposes, we'll just return success
+      res.json({ 
+        message: "OTP sent successfully",
+        // In production, don't return the OTP in response
+        otp: "123456" // Demo OTP
+      });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to send OTP" });
+    }
+  });
+
+  app.post("/api/auth/verify-otp", async (req, res) => {
+    try {
+      const { phone, otp } = req.body;
+      
+      if (!phone || !otp) {
+        return res.status(400).json({ message: "Phone and OTP are required" });
+      }
+
+      // In a real app, you would verify the OTP here
+      // For demo purposes, we'll accept "123456" as valid
+      if (otp !== "123456") {
+        return res.status(400).json({ message: "Invalid OTP" });
+      }
+
+      // Find or create user
+      let user = await storage.getUserByPhone(phone);
+      if (!user) {
+        user = await storage.createUser({ 
+          username: phone, 
+          password: "temp", 
+          phone,
+          allowMarketingUpdates: false
+        });
+      }
+
+      req.session.userId = user.id;
+      res.json({ 
+        user: { 
+          id: user.id, 
+          username: user.username, 
+          phone: user.phone,
+          isAdmin: user.isAdmin,
+          allowMarketingUpdates: user.allowMarketingUpdates
+        } 
+      });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to verify OTP" });
+    }
+  });
+
+  // Order routes
+  app.get("/api/orders", requireAuth, async (req: any, res) => {
+    try {
+      const orders = await storage.getOrders(req.session.userId!);
+      res.json(orders);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch orders" });
+    }
+  });
+
+  app.get("/api/orders/:id", requireAuth, async (req: any, res) => {
+    try {
+      const order = await storage.getOrder(parseInt(req.params.id));
+      if (!order) {
+        return res.status(404).json({ message: "Order not found" });
+      }
+      
+      // Ensure user can only access their own orders
+      if (order.userId !== req.session.userId) {
+        return res.status(403).json({ message: "Access denied" });
+      }
+      
+      res.json(order);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch order" });
+    }
+  });
+
+  app.post("/api/orders", requireAuth, async (req: any, res) => {
+    try {
+      const { items, totalAmount, shippingAddress, paymentMethod, phone, notes } = req.body;
+      
+      if (!items || !totalAmount || !paymentMethod) {
+        return res.status(400).json({ message: "Missing required order information" });
+      }
+
+      const orderNumber = `ORD-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+      
+      const order = await storage.createOrder({
+        userId: req.session.userId!,
+        orderNumber,
+        status: "pending",
+        totalAmount,
+        items,
+        shippingAddress,
+        paymentMethod,
+        paymentStatus: "pending",
+        phone,
+        notes
+      });
+
+      res.status(201).json(order);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to create order" });
+    }
   });
 
   // Product routes
@@ -164,32 +353,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
         featured: req.query.featured === 'true' ? true : undefined,
       };
 
-      const products = await storage.getProducts(filters);
+      const products = await supabaseProductService.getProducts(filters);
       res.json(products);
     } catch (error) {
+      console.error('Error fetching products:', error);
       res.status(500).json({ message: "Failed to fetch products" });
     }
   });
 
   app.get("/api/products/:id", async (req, res) => {
     try {
-      const product = await storage.getProduct(parseInt(req.params.id));
+      const product = await supabaseProductService.getProduct(parseInt(req.params.id));
       if (!product) {
         return res.status(404).json({ message: "Product not found" });
       }
       res.json(product);
     } catch (error) {
+      console.error('Error fetching product:', error);
       res.status(500).json({ message: "Failed to fetch product" });
     }
   });
 
   app.post("/api/products", requireAdmin, async (req, res) => {
     try {
+      console.log('Incoming product data:', req.body);
       const productData = insertProductSchema.parse(req.body);
-      const product = await storage.createProduct(productData);
+      const product = await supabaseProductService.createProduct(productData);
       res.status(201).json(product);
     } catch (error) {
-      res.status(400).json({ message: "Invalid product data" });
+      console.error('Error creating product:', error);
+      res.status(400).json({ 
+        message: "Invalid product data", 
+        error: error instanceof Error ? error.message : String(error), 
+        details: error 
+      });
     }
   });
 
@@ -197,7 +394,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const id = parseInt(req.params.id);
       const updates = insertProductSchema.partial().parse(req.body);
-      const product = await storage.updateProduct(id, updates);
+      const product = await supabaseProductService.updateProduct(id, updates);
 
       if (!product) {
         return res.status(404).json({ message: "Product not found" });
@@ -205,18 +402,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(product);
     } catch (error) {
+      console.error('Error updating product:', error);
       res.status(400).json({ message: "Invalid update data" });
     }
   });
 
   app.delete("/api/products/:id", requireAdmin, async (req, res) => {
     try {
-      const success = await storage.deleteProduct(parseInt(req.params.id));
+      const success = await supabaseProductService.deleteProduct(parseInt(req.params.id));
       if (!success) {
         return res.status(404).json({ message: "Product not found" });
       }
       res.json({ message: "Product deleted successfully" });
     } catch (error) {
+      console.error('Error deleting product:', error);
       res.status(500).json({ message: "Failed to delete product" });
     }
   });
@@ -270,7 +469,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Check if OpenAI API key is configured
-      if (!process.env.OPENAI_API_KEY) {
+      const { settingsService } = await import('./services/settings');
+      const openaiKey = await settingsService.getOpenAIKey();
+      if (!openaiKey) {
         console.error("OpenAI API key not configured");
         return res.json({
           message: "Mrs.L is temporarily unavailable. Please check with admin that the OpenAI API key is configured.",
@@ -283,10 +484,35 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const history = await storage.getChatHistory(sessionId);
 
       // Get current products for context
-      const products = await storage.getProducts({ featured: true });
+      const products = await supabaseProductService.getProducts({ featured: true });
 
-      // Get AI response
-      const aiResponse = await getMrsLResponse(message, history, { currentProducts: products });
+      // Check if user is admin (by checking authorization header)
+      let isAdmin = false;
+      const authHeader = req.headers.authorization;
+      if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+          const token = authHeader.substring(7);
+          const { data: { user }, error } = await supabase.auth.getUser(token);
+          
+          if (!error && user) {
+            const { data: profile } = await supabase
+              .from('user_profiles')
+              .select('is_admin')
+              .eq('id', user.id)
+              .single();
+            
+            isAdmin = profile?.is_admin || false;
+          }
+        } catch (error) {
+          console.error('Error checking admin status:', error);
+        }
+      }
+
+      // Get AI response with admin context
+      const aiResponse = await getMrsLResponse(message, history, { 
+        currentProducts: products,
+        isAdmin: isAdmin
+      });
       console.log("Mrs.L response:", aiResponse);
 
       // Save chat message
@@ -298,7 +524,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(aiResponse);
     } catch (error) {
-      console.error("Chat error:", error);
+      console.error("Chat error:", (error instanceof Error ? error.message : error));
       res.status(500).json({ 
         message: "Mrs.L is having trouble right now. Please try again in a moment.",
         suggestions: ["Try again", "Contact WhatsApp support"],
@@ -326,7 +552,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const suggestions = await getProductSearchSuggestions(query);
       res.json({ suggestions });
     } catch (error) {
-
+      res.status(500).json({ message: "Failed to get search suggestions" });
+    }
+  });
 
   // File upload route
   app.post("/api/upload", requireAdmin, upload.single('image'), async (req, res) => {
@@ -345,15 +573,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Serve uploaded files
   app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 
-
-      res.status(500).json({ message: "Failed to get search suggestions" });
-    }
-  });
-
   // Banner routes
   app.get("/api/banners", async (req, res) => {
     try {
-      const banners = await storage.getBanners();
+      const banners = await supabaseBanners.getBanners();
       res.json(banners);
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch banners" });
@@ -363,7 +586,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/banners", requireAdmin, async (req, res) => {
     try {
       const bannerData = insertBannerSchema.parse(req.body);
-      const banner = await storage.createBanner(bannerData);
+      const banner = await supabaseBanners.createBanner(bannerData);
       res.status(201).json(banner);
     } catch (error) {
       res.status(400).json({ message: "Invalid banner data" });
@@ -374,12 +597,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const id = parseInt(req.params.id);
       const updates = insertBannerSchema.partial().parse(req.body);
-      const banner = await storage.updateBanner(id, updates);
-
-      if (!banner) {
-        return res.status(404).json({ message: "Banner not found" });
-      }
-
+      const banner = await supabaseBanners.updateBanner(id, updates);
+      if (!banner) return res.status(404).json({ message: "Banner not found" });
       res.json(banner);
     } catch (error) {
       res.status(400).json({ message: "Invalid update data" });
@@ -388,10 +607,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete("/api/banners/:id", requireAdmin, async (req, res) => {
     try {
-      const success = await storage.deleteBanner(parseInt(req.params.id));
-      if (!success) {
-        return res.status(404).json({ message: "Banner not found" });
-      }
+      await supabaseBanners.deleteBanner(parseInt(req.params.id));
       res.json({ message: "Banner deleted successfully" });
     } catch (error) {
       res.status(500).json({ message: "Failed to delete banner" });
@@ -516,40 +732,141 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Settings routes
-  app.get("/api/admin/settings", async (req, res) => {
+  app.get("/api/admin/settings", requireAdmin, async (req, res) => {
     try {
-      const { settingsService } = await import('./services/settings');
       const settings = await settingsService.getSettings();
-
-      // Mask sensitive data
-      const safeSettings = {
-        ...settings,
-        mpesa: {
-          ...settings.mpesa,
-          consumerKey: settings.mpesa.consumerKey ? "****" + settings.mpesa.consumerKey.slice(-4) : "",
-          consumerSecret: settings.mpesa.consumerSecret ? "****" + settings.mpesa.consumerSecret.slice(-4) : "",
-          passkey: settings.mpesa.passkey ? "****" + settings.mpesa.passkey.slice(-4) : "",
-        }
-      };
-
-      res.json(safeSettings);
+      res.json(settings);
     } catch (error) {
-      res.status(500).json({ message: "Failed to fetch settings" });
+      console.error('Failed to get settings:', error);
+      res.status(500).json({ message: 'Failed to retrieve settings' });
     }
   });
 
   app.post("/api/admin/settings", requireAdmin, async (req, res) => {
     try {
-      const { settingsService } = await import('./services/settings');
-      const updatedSettings = await settingsService.saveSettings(req.body);
+      const settingsData = req.body;
+      console.log('[API] Received settings update request:', settingsData);
 
-      res.json({ 
-        message: "Settings updated successfully",
-        settings: updatedSettings
-      });
+      // Map frontend data to backend structure
+      const mappedSettings = {
+        store: {
+          name: settingsData.companyInfo?.name,
+          description: settingsData.companyInfo?.description,
+          contactEmail: settingsData.companyInfo?.email,
+          contactPhone: settingsData.companyInfo?.phone,
+          // You might need to add other fields here if they exist in your schema
+        },
+        mpesa: settingsData.mpesa,
+        deliveryFee: settingsData.deliveryFee,
+        // Assuming socialLinks and whatsappNumber are to be stored as their own keys
+        socialLinks: settingsData.socialLinks,
+        whatsappNumber: settingsData.whatsappNumber
+      };
+
+      console.log('[API] Mapped settings for saving:', mappedSettings);
+      const savedSettings = await settingsService.saveSettings(mappedSettings);
+      res.json(savedSettings);
     } catch (error) {
-      console.error('Settings update error:', error);
-      res.status(500).json({ message: "Failed to update settings" });
+      console.error('Failed to save settings:', error);
+      res.status(500).json({ message: 'Failed to save settings' });
+    }
+  });
+
+  // Profile creation route (server-side, bypasses RLS)
+  app.post("/api/profile/create", async (req, res) => {
+    try {
+      const { userId, username, phone, allowMarketingUpdates } = req.body;
+      
+      if (!userId) {
+        return res.status(400).json({ message: "User ID is required" });
+      }
+      
+      // Use server-side Supabase client to bypass RLS
+      const { data, error } = await supabase
+        .from('user_profiles')
+        .insert({
+          id: userId,
+          username: username || null,
+          phone: phone || null,
+          allow_marketing_updates: allowMarketingUpdates || false,
+        })
+        .select()
+        .single();
+      
+      if (error) {
+        console.error('Server-side profile creation error:', error);
+        return res.status(500).json({ message: "Failed to create profile", error: error.message });
+      }
+      
+      res.status(201).json(data);
+    } catch (error) {
+      console.error('Profile creation route error:', error);
+      res.status(500).json({ message: "Internal server error" });
+    }
+  });
+
+  // Auth callback route for email verification
+  app.get("/auth/callback", async (req, res) => {
+    try {
+      const { access_token, refresh_token, type } = req.query;
+      
+      if (type === 'signup') {
+        // Handle email verification success
+        res.send(`
+          <!DOCTYPE html>
+          <html>
+          <head>
+            <title>Email Verified - Lady Beauty</title>
+            <style>
+              body { font-family: Arial, sans-serif; text-align: center; padding: 50px; }
+              .success { color: #10b981; font-size: 24px; margin-bottom: 20px; }
+              .message { color: #374151; margin-bottom: 30px; }
+              .button { background: #8b5cf6; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; }
+            </style>
+          </head>
+          <body>
+            <div class="success">✅ Email Verified Successfully!</div>
+            <div class="message">Your account has been activated. You can now sign in to your account.</div>
+            <a href="/" class="button">Go to Homepage</a>
+            <script>
+              setTimeout(() => {
+                window.location.href = '/';
+              }, 3000);
+            </script>
+          </body>
+          </html>
+        `);
+      } else {
+        res.redirect('/');
+      }
+    } catch (error) {
+      console.error('Auth callback error:', error);
+      res.redirect('/');
+    }
+  });
+
+  // Add after other admin routes
+  app.get("/api/admin/openai-key", requireAdmin, async (req, res) => {
+    try {
+      const { settingsService } = await import('./services/settings');
+      const key = await settingsService.getOpenAIKey();
+      res.json({ apiKey: key ? `****${key.slice(-4)}` : "" });
+    } catch (error: any) {
+      res.status(500).json({ message: "Failed to fetch OpenAI key" });
+    }
+  });
+
+  app.post("/api/admin/openai-key", requireAdmin, async (req, res) => {
+    try {
+      const { newKey } = req.body;
+      if (!newKey || typeof newKey !== "string") {
+        return res.status(400).json({ message: "API key is required" });
+      }
+      const { settingsService } = await import('./services/settings');
+      await settingsService.updateOpenAIKey(newKey);
+      res.json({ message: "OpenAI API key updated successfully" });
+    } catch (error: any) {
+      res.status(500).json({ message: "Failed to update OpenAI key" });
     }
   });
 

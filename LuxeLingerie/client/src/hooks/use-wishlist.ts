@@ -1,53 +1,116 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { supabase } from "@/lib/supabaseClient";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { WishlistItem, Product } from "@shared/schema";
+import { Product } from "@shared/schema";
+
+// Type definition that matches the actual database structure
+interface WishlistItem {
+  id: number;
+  user_id: string;
+  product_id: number;
+  created_at: string;
+}
 
 type WishlistItemWithProduct = WishlistItem & { product: Product };
 
 export function useWishlist() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [userId, setUserId] = useState<string | null>(null);
 
-  // Check authentication status
+  // Check authentication status with Supabase
   useEffect(() => {
-    // This would typically check if user is logged in
-    // For now, we'll assume user can be authenticated via phone number
     const checkAuth = async () => {
       try {
-        const response = await fetch("/api/auth/me", { credentials: "include" });
-        setIsAuthenticated(response.ok);
-      } catch {
+        const { data: { user } } = await supabase.auth.getUser();
+        setIsAuthenticated(!!user);
+        setUserId(user?.id || null);
+      } catch (error) {
+        console.error('Auth check error:', error);
         setIsAuthenticated(false);
+        setUserId(null);
       }
     };
+    
     checkAuth();
+
+    // Listen for auth changes
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      setIsAuthenticated(!!session?.user);
+      setUserId(session?.user?.id || null);
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
-  // Get wishlist items
+  // Get wishlist items from Supabase
   const { data: wishlistItems = [], isLoading } = useQuery<WishlistItemWithProduct[]>({
-    queryKey: ["/api/wishlist"],
-    enabled: isAuthenticated,
+    queryKey: ["wishlist", userId],
+    enabled: !!userId,
+    queryFn: async () => {
+      if (!userId) return [];
+      
+      try {
+        const { data, error } = await supabase
+          .from('wishlist')
+          .select(`
+            *,
+            product:products(*)
+          `)
+          .eq('user_id', userId);
+        
+        if (error) {
+          console.error('Wishlist fetch error:', error);
+          return [];
+        }
+        
+        return data || [];
+      } catch (error) {
+        console.error('Wishlist fetch error:', error);
+        return [];
+      }
+    },
     staleTime: 5 * 60 * 1000, // 5 minutes
   });
 
   // Add to wishlist mutation
   const addToWishlistMutation = useMutation({
     mutationFn: async (productId: number) => {
-      const response = await apiRequest("POST", "/api/wishlist", { productId });
-      return response.json();
+      if (!userId) throw new Error("Authentication required");
+      const { data, error } = await supabase
+        .from('wishlist')
+        .insert({ user_id: userId, product_id: productId })
+        .select()
+        .single();
+      if (error) {
+        // If it's a 409 conflict, treat as success (item already exists)
+        if (error.code === '23505' || (error.message && error.message.toLowerCase().includes('duplicate'))) {
+          return null;
+        }
+        throw error;
+      }
+      return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/wishlist"] });
+      queryClient.invalidateQueries({ queryKey: ["wishlist", userId] });
     },
   });
 
   // Remove from wishlist mutation
   const removeFromWishlistMutation = useMutation({
     mutationFn: async (productId: number) => {
-      await apiRequest("DELETE", `/api/wishlist/${productId}`);
+      if (!userId) throw new Error("Authentication required");
+      
+      const { error } = await supabase
+        .from('wishlist')
+        .delete()
+        .eq('user_id', userId)
+        .eq('product_id', productId);
+      
+      if (error) throw error;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/wishlist"] });
+      queryClient.invalidateQueries({ queryKey: ["wishlist", userId] });
     },
   });
 
@@ -67,7 +130,7 @@ export function useWishlist() {
   };
 
   const isInWishlist = (productId: number): boolean => {
-    return wishlistItems.some(item => item.productId === productId);
+    return wishlistItems.some(item => item.product_id === productId);
   };
 
   const toggleWishlist = async (productId: number) => {
@@ -77,10 +140,6 @@ export function useWishlist() {
       await addToWishlist(productId);
     }
   };
-
-  const wishlistCount = wishlistItems.length;
-
-  const wishlistProducts = wishlistItems.map(item => item.product);
 
   return {
     wishlistItems: wishlistItems || [],
@@ -132,4 +191,4 @@ export function usePhoneAuth() {
     isLoading: loginMutation.isPending,
     error: loginMutation.error,
   };
-}
+} 

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { X, Heart, Share, Star } from "lucide-react";
+import { useState, useEffect } from "react";
+import { X, Heart, Share, Star, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -8,8 +8,11 @@ import { useCart } from "@/hooks/use-cart";
 import { useToast } from "@/hooks/use-toast";
 import { Product } from "@shared/schema";
 
+// If Product is imported from @shared/schema and does not include in_stock, add a local type:
+type ProductWithInStock = Product & { in_stock: boolean };
+
 interface QuickViewModalProps {
-  product: Product | null;
+  product: ProductWithInStock | null;
   open: boolean;
   onClose: () => void;
   onChatOpen?: () => void;
@@ -22,6 +25,24 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
   const [selectedSize, setSelectedSize] = useState<string>("");
   const [selectedColor, setSelectedColor] = useState<string>("");
   const [selectedImage, setSelectedImage] = useState(0);
+  const [settings, setSettings] = useState<any>(null);
+
+  useEffect(() => {
+    async function fetchSettings() {
+      try {
+        const res = await fetch("/api/admin/settings");
+        if (!res.ok) throw new Error("Failed to fetch settings");
+        const data = await res.json();
+        setSettings(data);
+      } catch (err) {
+        setSettings(null);
+      }
+    }
+    fetchSettings();
+  }, []);
+
+  const whatsappNumber = settings?.whatsappNumber?.replace(/^\+/, "") || "254700000000";
+  const adminWhatsappLink = `https://wa.me/${whatsappNumber}`;
 
   if (!product) return null;
 
@@ -49,7 +70,7 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
   };
 
   const handleSendToBae = () => {
-    const message = `Check out this beautiful ${product.name} from Lady Beauty! KSh ${currentPrice / 100} - ${window.location.origin}`;
+    const message = `Check out this beautiful ${product.name} from Lady Beauty! KSh ${currentPrice} - ${window.location.origin}`;
     const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
     window.open(whatsappUrl, '_blank');
     toast({ title: "Shared via WhatsApp!" });
@@ -145,11 +166,11 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
                 <div className="flex items-center space-x-4 mb-4">
                   <div className="flex items-center space-x-2">
                     <span className="font-bold text-3xl text-secondary">
-                      KSh {currentPrice / 100}
+                      KSh {currentPrice}
                     </span>
                     {isOnSale && (
                       <span className="text-muted-foreground line-through text-xl">
-                        KSh {originalPrice / 100}
+                        KSh {originalPrice}
                       </span>
                     )}
                   </div>
@@ -169,6 +190,18 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
                       {mood}
                     </Badge>
                   ))}
+                </div>
+
+                <div className="flex items-center gap-2 mb-2">
+                  <span className={`text-xs font-semibold ${product.in_stock ? 'text-green-600' : 'text-red-500'}`}>{product.in_stock ? 'In Stock' : 'Out of Stock'}</span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="ml-2 flex items-center gap-1"
+                    onClick={onChatOpen}
+                  >
+                    <MessageCircle className="h-4 w-4" /> Chat with Mrs.L
+                  </Button>
                 </div>
               </div>
 
@@ -198,22 +231,27 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
                       key={color}
                       className={`w-12 h-12 rounded-full border-4 transition-all ${
                         selectedColor === color 
-                          ? 'border-secondary scale-110' 
-                          : 'border-border hover:scale-105'
+                          ? 'border-primary scale-110'
+                          : 'border-border'
                       }`}
-                      style={{ 
-                        backgroundColor: color.toLowerCase() === 'nude' ? '#F5E6D3' :
-                                        color.toLowerCase() === 'black' ? '#000000' :
-                                        color.toLowerCase() === 'white' ? '#FFFFFF' :
-                                        color.toLowerCase() === 'burgundy' ? '#800020' :
-                                        color.toLowerCase() === 'blush' ? '#F4C2A1' :
-                                        '#E5E5E5'
-                      }}
+                      style={{ backgroundColor: color }}
                       onClick={() => setSelectedColor(color)}
-                      title={color}
                     />
                   ))}
                 </div>
+              </div>
+
+              {/* Add to Cart Button */}
+              <div className="mt-6 flex gap-4 items-center">
+                <Button
+                  className="btn-secondary"
+                  size="lg"
+                  onClick={handleAddToCart}
+                  disabled={!product.in_stock}
+                  title={!product.in_stock ? 'This item is out of stock' : ''}
+                >
+                  {product.in_stock ? 'Add to Cart' : 'Out of Stock'}
+                </Button>
               </div>
 
               {/* Actions */}
@@ -221,9 +259,9 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
                 <Button 
                   className="w-full btn-secondary py-4 text-lg"
                   onClick={handleAddToCart}
-                  disabled={!product.inStock}
+                  disabled={!product.in_stock}
                 >
-                  {!product.inStock ? "Out of Stock" : `Add to Cart - KSh ${currentPrice / 100}`}
+                  {!product.in_stock ? "Out of Stock" : `Add to Cart - KSh ${currentPrice}`}
                 </Button>
 
                 <div className="grid grid-cols-2 gap-4">
@@ -244,38 +282,6 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
                     Send to Bae
                   </Button>
                 </div>
-              </div>
-
-              {/* Ask Mrs.L */}
-              <div className="bg-primary/10 rounded-xl p-4">
-                <h5 className="font-medium mb-2 text-foreground">Need styling advice?</h5>
-                <p className="text-sm text-muted-foreground mb-3">
-                  Ask Mrs.L about fit, styling tips, or matching pieces!
-                </p>
-                <Button 
-                  className="btn-secondary"
-                  onClick={() => {
-                    try {
-                      if (onChatOpen) {
-                        onChatOpen();
-                        onClose();
-                      } else {
-                        toast({
-                          title: "Chat feature coming soon!",
-                          description: "Mrs.L will be available to help you shortly.",
-                        });
-                      }
-                    } catch (error) {
-                      console.error("Chat open error:", error);
-                      toast({
-                        title: "Error opening chat",
-                        variant: "destructive",
-                      });
-                    }
-                  }}
-                >
-                  💬 Chat with Mrs.L
-                </Button>
               </div>
             </div>
           </div>

@@ -1,14 +1,17 @@
-import { useState } from "react";
-import { Heart, Eye, Share } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import { Heart, Eye, Share, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useWishlist } from "@/hooks/use-wishlist";
 import { useCart } from "@/hooks/use-cart";
 import { useToast } from "@/hooks/use-toast";
 import { Product } from "@shared/schema";
+import { useIsMobile } from '@/hooks/use-mobile';
+
+type ProductWithInStock = Product & { in_stock: boolean };
 
 interface ProductCardProps {
-  product: Product;
+  product: ProductWithInStock;
   onQuickView: () => void;
   viewMode?: "grid" | "list";
 }
@@ -17,12 +20,33 @@ export default function ProductCard({ product, onQuickView, viewMode = "grid" }:
   const { toast } = useToast();
   const { addToWishlist, removeFromWishlist, isInWishlist } = useWishlist();
   const { addItem } = useCart();
-  const [imageLoading, setImageLoading] = useState(true);
+  const isMobile = useIsMobile();
+  const images = product.images?.length ? product.images : ['/placeholder.jpg'];
+  const [currentImage, setCurrentImage] = useState(() => Math.floor(Math.random() * images.length));
+  const touchStartX = useRef<number | null>(null);
+  const [settings, setSettings] = useState<any>(null);
 
   const isWishlisted = isInWishlist(product.id);
   const currentPrice = product.salePrice || product.price;
   const originalPrice = product.price;
   const isOnSale = !!product.salePrice;
+
+  useEffect(() => {
+    async function fetchSettings() {
+      try {
+        const res = await fetch("/api/admin/settings");
+        if (!res.ok) throw new Error("Failed to fetch settings");
+        const data = await res.json();
+        setSettings(data);
+      } catch (err) {
+        setSettings(null);
+      }
+    }
+    fetchSettings();
+  }, []);
+
+  const whatsappNumber = settings?.whatsappNumber?.replace(/^\+/, "") || "254700000000";
+  const adminWhatsappLink = `https://wa.me/${whatsappNumber}`;
 
   const handleWishlistToggle = async () => {
     try {
@@ -43,189 +67,112 @@ export default function ProductCard({ product, onQuickView, viewMode = "grid" }:
   };
 
   const handleSendToBae = () => {
-    const message = `Check out this beautiful ${product.name} from Lady Beauty! KSh ${currentPrice / 100} - ${window.location.origin}`;
+    const message = `Check out this beautiful ${product.name} from Lady Beauty! KSh ${currentPrice} - ${window.location.origin}`;
     const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
     window.open(whatsappUrl, '_blank');
     toast({ title: "Shared via WhatsApp!" });
   };
 
-  if (viewMode === "list") {
-    return (
-      <div className="card-luxury flex flex-col md:flex-row overflow-hidden">
-        <div className="md:w-1/3 relative">
-          <img 
-            src={product.images[0]} 
-            alt={product.name}
-            className="w-full h-64 md:h-full object-cover"
-            onLoad={() => setImageLoading(false)}
-          />
-          {imageLoading && (
-            <div className="absolute inset-0 bg-muted animate-pulse" />
-          )}
-          <div className="absolute top-4 right-4 flex flex-col space-y-2">
-            <Button
-              size="icon"
-              variant="secondary"
-              className="rounded-full"
-              onClick={handleWishlistToggle}
-            >
-              <Heart className={`h-4 w-4 ${isWishlisted ? 'fill-red-500 text-red-500' : ''}`} />
-            </Button>
-            <Button
-              size="icon"
-              variant="secondary"
-              className="rounded-full"
-              onClick={onQuickView}
-            >
-              <Eye className="h-4 w-4" />
-            </Button>
-          </div>
-          {isOnSale && (
-            <div className="absolute bottom-4 right-4">
-              <Badge className="bg-red-500">Sale</Badge>
-            </div>
-          )}
-          {product.featured && (
-            <div className="absolute bottom-4 left-4">
-              <Badge className="bg-secondary">Featured</Badge>
-            </div>
-          )}
-        </div>
+  // Image slider logic
+  const goToImage = (idx: number) => setCurrentImage((idx + images.length) % images.length);
+  const handlePrev = (e?: React.MouseEvent) => { e?.stopPropagation(); goToImage(currentImage - 1); };
+  const handleNext = (e?: React.MouseEvent) => { e?.stopPropagation(); goToImage(currentImage + 1); };
 
-        <div className="md:w-2/3 p-6 flex flex-col justify-between">
-          <div>
-            <h4 className="text-lg font-medium text-foreground mb-2">{product.name}</h4>
-            <p className="text-muted-foreground text-sm mb-4">{product.description}</p>
+  // Touch events for mobile swipe
+  const handleTouchStart = (e: React.TouchEvent) => { touchStartX.current = e.touches[0].clientX; };
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current === null) return;
+    const diff = e.changedTouches[0].clientX - touchStartX.current;
+    if (Math.abs(diff) > 40) {
+      if (diff > 0) handlePrev();
+      else handleNext();
+    }
+    touchStartX.current = null;
+  };
 
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center space-x-2">
-                <span className="font-semibold text-secondary text-xl">
-                  KSh {currentPrice / 100}
-                </span>
-                {isOnSale && (
-                  <span className="text-muted-foreground line-through text-sm">
-                    KSh {originalPrice / 100}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2 mb-4">
-              {product.moods.map(mood => (
-                <Badge key={mood} variant="secondary" className="mood-tag">
-                  {mood}
-                </Badge>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex space-x-2">
-            <Button 
-              className="btn-primary flex-1"
-              onClick={() => addItem(product)}
-              disabled={!product.inStock}
-            >
-              {!product.inStock ? "Out of Stock" : "Add to Cart"}
-            </Button>
-            <Button 
-              variant="outline" 
-              onClick={handleSendToBae}
-              className="flex items-center space-x-2"
-            >
-              <Share className="h-4 w-4" />
-              <span>Send to Bae</span>
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
+  // Responsive/compact card for grid/masonry
   return (
-    <div className="card-luxury group">
-      <div className="relative overflow-hidden">
-        <img 
-          src={product.images[0]} 
-          alt={product.name}
-          className="w-full h-80 object-cover group-hover:scale-105 transition-transform duration-500"
-          onLoad={() => setImageLoading(false)}
+    <div className="card-luxury group p-2 sm:p-4 rounded-lg shadow-md bg-white flex flex-col">
+      <div 
+        className="relative overflow-hidden w-full"
+        onTouchStart={isMobile ? handleTouchStart : undefined}
+        onTouchEnd={isMobile ? handleTouchEnd : undefined}
+      >
+        <img
+          src={images[currentImage]}
+          alt={`${product.name} image ${currentImage + 1}`}
+          className="w-full aspect-[3/4] object-cover rounded-lg"
+          style={{ display: 'block' }}
         />
-        {imageLoading && (
-          <div className="absolute inset-0 bg-muted animate-pulse" />
+        {images.length > 1 && (
+          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex space-x-1 z-10">
+            {images.map((_, idx) => (
+              <button
+                key={idx}
+                className={`w-2 h-2 rounded-full ${currentImage === idx ? 'bg-secondary' : 'bg-muted-foreground/50'} border border-white`}
+                onClick={e => { e.stopPropagation(); goToImage(idx); }}
+                aria-label={`Go to image ${idx + 1}`}
+              />
+            ))}
+          </div>
         )}
-
-        <div className="absolute top-4 right-4 flex flex-col space-y-2">
+        {!isMobile && images.length > 1 && (
+          <>
+            <button className="absolute left-2 top-1/2 -translate-y-1/2 bg-white/70 rounded-full p-1 opacity-0 group-hover:opacity-100 transition" onClick={handlePrev} aria-label="Previous image">
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <button className="absolute right-2 top-1/2 -translate-y-1/2 bg-white/70 rounded-full p-1 opacity-0 group-hover:opacity-100 transition" onClick={handleNext} aria-label="Next image">
+              <ChevronRight className="h-5 w-5" />
+            </button>
+          </>
+        )}
+      </div>
+      <div className="flex flex-col gap-1 mt-2 px-1 sm:px-2">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-xs sm:text-base truncate max-w-[70%]">{product.name}</span>
+          {product.featured && <Badge className="ml-1 px-1 py-0 text-[10px] sm:text-xs">Featured</Badge>}
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="font-bold text-sm sm:text-lg text-secondary">
+            KSh {currentPrice}
+          </span>
+          {isOnSale && (
+            <span className="text-muted-foreground line-through text-xs sm:text-sm">
+              KSh {originalPrice}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {product.moods.slice(0, 2).map(mood => (
+            <Badge key={mood} variant="secondary" className="text-[10px] sm:text-xs px-1 py-0">{mood}</Badge>
+          ))}
+        </div>
+        <div className="flex items-center gap-1 mt-1">
           <Button
             size="icon"
-            variant="secondary"
-            className="rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+            variant="ghost"
+            className="h-7 w-7"
             onClick={handleWishlistToggle}
           >
             <Heart className={`h-4 w-4 ${isWishlisted ? 'fill-red-500 text-red-500' : ''}`} />
           </Button>
           <Button
             size="icon"
-            variant="secondary"
-            className="rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+            variant="ghost"
+            className="h-7 w-7"
             onClick={onQuickView}
           >
             <Eye className="h-4 w-4" />
           </Button>
-        </div>
-
-        {isOnSale && (
-          <div className="absolute bottom-4 right-4">
-            <Badge className="bg-red-500">Sale</Badge>
-          </div>
-        )}
-        {product.featured && !isOnSale && (
-          <div className="absolute bottom-4 right-4">
-            <Badge className="bg-secondary">Featured</Badge>
-          </div>
-        )}
-        {!product.inStock && (
-          <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
-            <Badge variant="destructive" className="text-lg px-4 py-2">Out of Stock</Badge>
-          </div>
-        )}
-      </div>
-
-      <div className="p-6">
-        <h4 className="font-medium text-foreground mb-2">{product.name}</h4>
-        <p className="text-muted-foreground text-sm mb-3 line-clamp-2">{product.description}</p>
-
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center space-x-2">
-            <span className="font-semibold text-secondary text-lg">
-              KSh {currentPrice / 100}
-            </span>
-            {isOnSale && (
-              <span className="text-muted-foreground line-through text-sm">
-                KSh {originalPrice / 100}
-              </span>
-            )}
-          </div>
-          <Button 
-            size="sm"
-            variant="outline" 
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-7 w-7"
             onClick={handleSendToBae}
-            className="text-xs"
           >
-            Send to Bae
+            <Share className="h-4 w-4" />
           </Button>
-        </div>
-
-        <div className="flex flex-wrap gap-1">
-          {product.moods.slice(0, 2).map(mood => (
-            <Badge key={mood} variant="secondary" className="mood-tag text-xs">
-              {mood}
-            </Badge>
-          ))}
-          {product.moods.length > 2 && (
-            <Badge variant="secondary" className="mood-tag text-xs">
-              +{product.moods.length - 2}
-            </Badge>
-          )}
+          <span className={`ml-auto text-xs ${product.in_stock ? 'text-green-600' : 'text-red-500'}`}>{product.in_stock ? "In Stock" : "Out of Stock"}</span>
         </div>
       </div>
     </div>

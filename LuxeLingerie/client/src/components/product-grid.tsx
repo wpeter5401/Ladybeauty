@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -15,6 +15,7 @@ interface ProductGridProps {
 export default function ProductGrid({ filters, onProductQuickView }: ProductGridProps) {
   const [sortBy, setSortBy] = useState("featured");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   const { 
     data, 
@@ -53,6 +54,25 @@ export default function ProductGrid({ filters, onProductQuickView }: ProductGrid
   });
 
   const products = data?.pages.flat() || [];
+
+  useEffect(() => {
+    if (!hasNextPage || isFetchingNextPage) return;
+    if (!loadMoreRef.current) return;
+    const observer = new window.IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting) {
+        console.log("Intersecting! Fetching next page...");
+        fetchNextPage();
+      }
+    }, { threshold: 0.1 });
+    console.log("Observer attached to:", loadMoreRef.current);
+      observer.observe(loadMoreRef.current);
+    return () => {
+      if (loadMoreRef.current) {
+        observer.unobserve(loadMoreRef.current);
+        console.log("Observer detached from:", loadMoreRef.current);
+      }
+    };
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   if (isLoading) {
     return (
@@ -124,7 +144,7 @@ export default function ProductGrid({ filters, onProductQuickView }: ProductGrid
           <p className="text-muted-foreground text-sm mt-2">Try adjusting your filters or search terms.</p>
         </div>
       ) : (
-        <div className={viewMode === "grid" ? "masonry-css-grid" : "space-y-4"}>
+        <div className={viewMode === "grid" ? "masonry-css-grid min-h-[60vh]" : "space-y-4 min-h-[60vh]"}>
           {products.map((product) => (
             <div key={product.id} className={viewMode === "grid" ? "masonry-item" : ""}>
               <ProductCard 
@@ -137,17 +157,10 @@ export default function ProductGrid({ filters, onProductQuickView }: ProductGrid
         </div>
       )}
 
-      {/* Load More */}
+      {/* Endless Scroll Loader */}
       {hasNextPage && (
-        <div className="text-center mt-12">
-          <Button 
-            variant="outline"
-            className="btn-outline"
-            onClick={() => fetchNextPage()}
-            disabled={isFetchingNextPage}
-          >
-            {isFetchingNextPage ? "Loading..." : "Load More Products"}
-          </Button>
+        <div ref={loadMoreRef} className="text-center mt-12" style={{ minHeight: 40 }}>
+          <span className="text-muted-foreground">{isFetchingNextPage ? "Loading more..." : "Scroll to load more products"}</span>
         </div>
       )}
     </div>

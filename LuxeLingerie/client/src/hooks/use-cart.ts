@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import type { Product } from '@shared/schema';
 
 interface CartItem extends Product {
+  in_stock: boolean;
   quantity: number;
   selectedSize?: string;
   selectedColor?: string;
@@ -56,6 +57,7 @@ export const useCart = create<CartStore>()(
             quantity: 1,
             selectedSize,
             selectedColor,
+            in_stock: !!product.in_stock,
           };
           const newItems = [...items, cartItem];
           set({ items: newItems, cartItems: newItems });
@@ -65,8 +67,6 @@ export const useCart = create<CartStore>()(
       addToCart: (product: Product, selectedSize?: string, selectedColor?: string) => {
         get().addItem(product, selectedSize, selectedColor);
       },
-
-
 
       removeItem: (productId: number) => {
         const newItems = get().items.filter(item => item.id !== productId);

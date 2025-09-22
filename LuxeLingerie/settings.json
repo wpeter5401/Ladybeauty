@@ -8,9 +8,9 @@
   "mpesa": {
     "consumerKey": "",
     "consumerSecret": "",
-    "businessShortCode": "174379",
+    "businessShortCode": "",
     "passkey": "",
-    "callbackUrl": "https://your-app.replit.dev/api/mpesa/callback",
+    "callbackUrl": "",
     "enabled": false,
     "environment": "sandbox"
   },
@@ -18,5 +18,12 @@
     "name": "Mrs.L",
     "personality": "Sophisticated, helpful, and knowledgeable about luxury lingerie",
     "enabled": true
+  },
+  "deliveryFee": {
+    "nairobi": 300,
+    "other": 450
+  },
+  "openai": {
+    "apiKey": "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"
   }
 }

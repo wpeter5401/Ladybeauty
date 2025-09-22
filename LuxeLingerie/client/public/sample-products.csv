@@ -1,0 +1,5 @@
+name,description,price,salePrice,images,sizes,colors,moods,category,tags,inStock,featured
+"Lace Bra Set","Elegant lace bra and panty set for special occasions",5000,4500,"https://example.com/image1.jpg;https://example.com/image2.jpg","32B;34B;36B","black;red","romantic;elegant","Sets","lace;elegant;special",true,true
+"Silk Chemise","Luxurious silk chemise for romantic evenings",8000,,"https://example.com/image3.jpg","S;M;L","black;white","romantic;sexy","Chemises","silk;luxury;romantic",true,false
+"Push-up Bra","Comfortable push-up bra with extra lift",3500,3000,"https://example.com/image4.jpg","32B;34B;36B;38B","black;nude","sassy;sexy","Bras","push-up;comfort;lift",true,true
+"Babydoll Nightie","Cute babydoll nightie for sweet dreams",6000,,"https://example.com/image5.jpg","S;M;L","pink;blue","romantic;elegant","Babydolls","cute;sweet;comfortable",true,false 

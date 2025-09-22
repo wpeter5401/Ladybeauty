@@ -12,7 +12,7 @@ export interface ProductFilters {
 }
 
 export function useProducts(filters?: ProductFilters) {
-  return useQuery<Product[]>({
+  const { data, ...rest } = useQuery<Product[]>({
     queryKey: ["/api/products", filters],
     queryFn: async () => {
       const params = new URLSearchParams();
@@ -47,6 +47,9 @@ export function useProducts(filters?: ProductFilters) {
       return response.json();
     },
   });
+  // Always map inStock to in_stock for type safety
+  const products = (data || []).map((p: any) => ({ ...p, in_stock: p.in_stock ?? p.inStock ?? false }));
+  return { data: products, ...rest };
 }
 
 export function useProduct(id: number) {

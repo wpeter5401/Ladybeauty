@@ -4,6 +4,7 @@ import {
   wishlistItems, 
   chatMessages, 
   banners,
+  orders,
   type User, 
   type InsertUser, 
   type Product, 
@@ -13,7 +14,9 @@ import {
   type ChatMessage,
   type InsertChatMessage,
   type Banner,
-  type InsertBanner
+  type InsertBanner,
+  type Order,
+  type InsertOrder
 } from "@shared/schema";
 
 export interface IStorage {
@@ -22,6 +25,7 @@ export interface IStorage {
   getUserByUsername(username: string): Promise<User | undefined>;
   getUserByPhone(phone: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
+  updateUser(id: number, updates: Partial<InsertUser>): Promise<User | undefined>;
 
   // Product operations
   getProducts(filters?: {
@@ -43,6 +47,11 @@ export interface IStorage {
   addToWishlist(item: InsertWishlistItem): Promise<WishlistItem>;
   removeFromWishlist(userId: number, productId: number): Promise<boolean>;
 
+  // Order operations
+  getOrders(userId: number): Promise<Order[]>;
+  createOrder(order: InsertOrder): Promise<Order>;
+  getOrder(id: number): Promise<Order | undefined>;
+
   // Chat operations
   saveChatMessage(message: InsertChatMessage): Promise<ChatMessage>;
   getChatHistory(sessionId: string): Promise<ChatMessage[]>;
@@ -60,7 +69,8 @@ export class MemStorage implements IStorage {
   private wishlistItems: Map<number, WishlistItem>;
   private chatMessages: Map<number, ChatMessage>;
   private banners: Map<number, Banner>;
-  private currentId: { users: number; products: number; wishlist: number; chat: number; banners: number };
+  private orders: Map<number, Order>;
+  private currentId: { users: number; products: number; wishlist: number; chat: number; banners: number; orders: number };
 
   constructor() {
     this.users = new Map();
@@ -68,7 +78,8 @@ export class MemStorage implements IStorage {
     this.wishlistItems = new Map();
     this.chatMessages = new Map();
     this.banners = new Map();
-    this.currentId = { users: 1, products: 1, wishlist: 1, chat: 1, banners: 1 };
+    this.orders = new Map();
+    this.currentId = { users: 1, products: 1, wishlist: 1, chat: 1, banners: 1, orders: 1 };
     this.seedData();
   }
 
@@ -80,9 +91,22 @@ export class MemStorage implements IStorage {
       password: "wedcvbnm,./", // In production, this should be hashed
       phone: "+254700000000",
       isAdmin: true,
+      allowMarketingUpdates: true,
       createdAt: new Date(),
     };
     this.users.set(adminUser.id, adminUser);
+
+    // Create sample user
+    const sampleUser: User = {
+      id: this.currentId.users++,
+      username: "Peter",
+      password: "password123",
+      phone: "+254711111111",
+      isAdmin: false,
+      allowMarketingUpdates: false,
+      createdAt: new Date(),
+    };
+    this.users.set(sampleUser.id, sampleUser);
 
     // Seed sample products
     const sampleProducts: Product[] = [
@@ -90,7 +114,7 @@ export class MemStorage implements IStorage {
         id: this.currentId.products++,
         name: "Lace Balconette Bra",
         description: "Delicate lace with push-up support for confidence and elegance",
-        price: 450000, // KSh 4,500 in cents
+        price: 4500, // KSh 4,500
         salePrice: null,
         images: [
           "https://images.unsplash.com/photo-1571781926291-c477ebfd024b?ixlib=rb-4.0.3&auto=format&fit=crop&w=600&h=800",
@@ -100,7 +124,7 @@ export class MemStorage implements IStorage {
         colors: ["Nude", "Black", "White"],
         moods: ["romantic", "elegant"],
         category: "bras",
-        inStock: true,
+        in_stock: true,
         featured: true,
         tags: ["lace", "push-up"],
         createdAt: new Date(),
@@ -109,8 +133,8 @@ export class MemStorage implements IStorage {
         id: this.currentId.products++,
         name: "Strappy Chemise",
         description: "Sultry burgundy with intricate straps for confidence",
-        price: 600000, // KSh 6,000 in cents
-        salePrice: 500000, // KSh 5,000 sale price
+        price: 6000, // KSh 6,000
+        salePrice: 5000, // KSh 5,000 sale price
         images: [
           "https://images.unsplash.com/photo-1594549292-fb6e580ea5ba?ixlib=rb-4.0.3&auto=format&fit=crop&w=600&h=800"
         ],
@@ -118,7 +142,7 @@ export class MemStorage implements IStorage {
         colors: ["Burgundy", "Black"],
         moods: ["sexy", "sassy"],
         category: "chemises",
-        inStock: true,
+        in_stock: true,
         featured: true,
         tags: ["strappy", "mesh"],
         createdAt: new Date(),
@@ -127,7 +151,7 @@ export class MemStorage implements IStorage {
         id: this.currentId.products++,
         name: "Lace Underwire Bra",
         description: "Premium comfort with elegant design",
-        price: 480000, // KSh 4,800 in cents
+        price: 4800, // KSh 4,800
         salePrice: null,
         images: [
           "https://images.unsplash.com/photo-1594998893017-36147c634b2b?ixlib=rb-4.0.3&auto=format&fit=crop&w=600&h=700"
@@ -136,7 +160,7 @@ export class MemStorage implements IStorage {
         colors: ["Blush", "Black", "White"],
         moods: ["elegant", "romantic"],
         category: "bras",
-        inStock: true,
+        in_stock: true,
         featured: true,
         tags: ["underwire", "comfort"],
         createdAt: new Date(),
@@ -152,10 +176,10 @@ export class MemStorage implements IStorage {
       id: this.currentId.banners++,
       title: "Unveiling Confidence & Elegance",
       subtitle: "Discover our curated collection of luxurious lingerie",
-      imageUrl: "https://images.unsplash.com/photo-1571781926291-c477ebfd024b?ixlib=rb-4.0.3&auto=format&fit=crop&w=1200&h=800",
-      buttonText: "SHOP NOW",
-      buttonLink: "#products",
-      isActive: true,
+      image_url: "https://images.unsplash.com/photo-1571781926291-c477ebfd024b?ixlib=rb-4.0.3&auto=format&fit=crop&w=1200&h=800",
+      button_text: "SHOP NOW",
+      button_link: "#products",
+      is_active: true,
       order: 1,
       createdAt: new Date(),
     };
@@ -182,10 +206,20 @@ export class MemStorage implements IStorage {
       id, 
       phone: insertUser.phone || null,
       isAdmin: false,
+      allowMarketingUpdates: false,
       createdAt: new Date() 
     };
     this.users.set(id, user);
     return user;
+  }
+
+  async updateUser(id: number, updates: Partial<InsertUser>): Promise<User | undefined> {
+    const user = this.users.get(id);
+    if (!user) return undefined;
+
+    const updatedUser = { ...user, ...updates };
+    this.users.set(id, updatedUser);
+    return updatedUser;
   }
 
   // Product operations
@@ -252,7 +286,7 @@ export class MemStorage implements IStorage {
       ...insertProduct, 
       id, 
       salePrice: insertProduct.salePrice ?? null,
-      inStock: insertProduct.inStock ?? true,
+      in_stock: insertProduct.in_stock ?? true,
       featured: insertProduct.featured ?? false,
       tags: insertProduct.tags ?? [],
       createdAt: new Date() 
@@ -277,7 +311,7 @@ export class MemStorage implements IStorage {
   // Wishlist operations
   async getWishlistItems(userId: number): Promise<(WishlistItem & { product: Product })[]> {
     const items = Array.from(this.wishlistItems.values())
-      .filter(item => item.userId === userId);
+      .filter(item => Number(item.userId) === userId);
     
     return items.map(item => {
       const product = this.products.get(item.productId!);
@@ -300,13 +334,41 @@ export class MemStorage implements IStorage {
 
   async removeFromWishlist(userId: number, productId: number): Promise<boolean> {
     const item = Array.from(this.wishlistItems.entries())
-      .find(([, item]) => item.userId === userId && item.productId === productId);
+      .find(([, item]) => Number(item.userId) === userId && Number(item.productId) === productId);
     
     if (item) {
       this.wishlistItems.delete(item[0]);
       return true;
     }
     return false;
+  }
+
+  // Order operations
+  async getOrders(userId: number): Promise<Order[]> {
+    return Array.from(this.orders.values())
+      .filter(order => order.userId === userId);
+  }
+
+  async createOrder(order: InsertOrder): Promise<Order> {
+    const id = this.currentId.orders++;
+    const newOrder: Order = { 
+      ...order, 
+      id, 
+      userId: order.userId ?? null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      phone: order.phone ?? null,
+      status: order.status ?? 'pending',
+      shippingAddress: order.shippingAddress ?? {},
+      paymentStatus: order.paymentStatus ?? 'pending',
+      notes: order.notes ?? null,
+    };
+    this.orders.set(id, newOrder);
+    return newOrder;
+  }
+
+  async getOrder(id: number): Promise<Order | undefined> {
+    return this.orders.get(id);
   }
 
   // Chat operations
@@ -330,7 +392,7 @@ export class MemStorage implements IStorage {
   // Banner operations
   async getBanners(): Promise<Banner[]> {
     return Array.from(this.banners.values())
-      .filter(banner => banner.isActive)
+      .filter(banner => banner.is_active)
       .sort((a, b) => (a.order || 0) - (b.order || 0));
   }
 
@@ -340,11 +402,12 @@ export class MemStorage implements IStorage {
       ...insertBanner, 
       id, 
       subtitle: insertBanner.subtitle ?? null,
-      buttonText: insertBanner.buttonText ?? null,
-      buttonLink: insertBanner.buttonLink ?? null,
-      isActive: insertBanner.isActive ?? true,
+      image_url: insertBanner.image_url ?? "",
+      button_text: insertBanner.button_text ?? null,
+      button_link: insertBanner.button_link ?? null,
+      is_active: insertBanner.is_active ?? true,
       order: insertBanner.order ?? 0,
-      createdAt: new Date() 
+      createdAt: new Date(),
     };
     this.banners.set(id, banner);
     return banner;

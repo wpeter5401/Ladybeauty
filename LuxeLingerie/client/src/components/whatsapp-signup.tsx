@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { Phone, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,14 +21,14 @@ export default function WhatsAppSignup({
   buttonText = "Get Updates",
   onSubmit 
 }: WhatsAppSignupProps) {
-  const [phoneNumber, setPhoneNumber] = useState("");
+  const [phone, setPhone] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const { toast } = useToast();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    if (!phoneNumber.trim()) {
+    if (!phone.trim()) {
       toast({
         title: "Phone number required",
         description: "Please enter your WhatsApp number",
@@ -40,7 +39,7 @@ export default function WhatsAppSignup({
 
     // Basic phone number validation
     const phoneRegex = /^(\+254|0)[7-9]\d{8}$/;
-    if (!phoneRegex.test(phoneNumber.replace(/\s/g, ''))) {
+    if (!phoneRegex.test(phone.replace(/\s/g, ''))) {
       toast({
         title: "Invalid phone number",
         description: "Please enter a valid Kenyan phone number",
@@ -53,7 +52,7 @@ export default function WhatsAppSignup({
 
     try {
       if (onSubmit) {
-        await onSubmit(phoneNumber);
+        await onSubmit(phone);
       }
       
       toast({
@@ -61,7 +60,7 @@ export default function WhatsAppSignup({
         description: "You'll receive updates on your WhatsApp soon!"
       });
       
-      setPhoneNumber("");
+      setPhone("");
     } catch (error) {
       toast({
         title: "Error",
@@ -87,17 +86,18 @@ export default function WhatsAppSignup({
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="phone" className="text-sm font-medium">
+            <Label htmlFor="phone-whatsapp" className="text-sm font-medium">
               WhatsApp Number
             </Label>
             <div className="relative">
               <Phone className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                id="phone"
                 type="tel"
+                id="phone-whatsapp"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
                 placeholder={placeholder}
-                value={phoneNumber}
-                onChange={(e) => setPhoneNumber(e.target.value)}
+                required
                 className="pl-10"
                 disabled={isLoading}
               />
@@ -107,7 +107,7 @@ export default function WhatsAppSignup({
           <Button 
             type="submit" 
             className="w-full btn-secondary"
-            disabled={isLoading || !phoneNumber.trim()}
+            disabled={isLoading || !phone.trim()}
           >
             {isLoading ? "Submitting..." : buttonText}
           </Button>

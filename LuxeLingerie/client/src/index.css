@@ -252,7 +252,24 @@
 
 @media (max-width: 640px) {
   .masonry-css-grid {
-    grid-template-columns: 1fr;
-    columns: 1;
+    grid-template-columns: repeat(2, 1fr) !important;
+    columns: 2 !important;
+    width: 100% !important;
+  }
+  @media (max-width: 400px) {
+    .masonry-css-grid {
+      grid-template-columns: 1fr !important;
+      columns: 1 !important;
+    }
+  }
+  .masonry-item {
+    width: 100% !important;
+    margin-bottom: 1.5rem;
+  }
+  .masonry-css-grid img {
+    width: 100% !important;
+    height: auto !important;
+    object-fit: cover;
+    border-radius: 1rem;
   }
 }

@@ -1,4 +1,3 @@
-
 import { pgTable, text, serial, integer, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -9,6 +8,7 @@ export const users = pgTable("users", {
   password: text("password").notNull(),
   phone: text("phone"),
   isAdmin: boolean("is_admin").default(false),
+  allowMarketingUpdates: boolean("allow_marketing_updates").default(false),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -16,14 +16,14 @@ export const products = pgTable("products", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
   description: text("description").notNull(),
-  price: integer("price").notNull(), // Price in KSh (cents)
-  salePrice: integer("sale_price"), // Sale price in KSh (cents)
+  price: integer("price").notNull(), // Price in KSh (whole number)
+  salePrice: integer("sale_price"), // Sale price in KSh (whole number)
   images: text("images").array().notNull(), // Array of image URLs
   sizes: text("sizes").array().notNull(), // Available sizes
   colors: text("colors").array().notNull(), // Available colors
   moods: text("moods").array().notNull(), // Mood categories (sassy, sexy, romantic, elegant)
   category: text("category").notNull(), // Product category
-  inStock: boolean("in_stock").default(true),
+  in_stock: boolean("in_stock").default(true),
   featured: boolean("featured").default(false),
   tags: text("tags").array().default([]), // Additional tags
   createdAt: timestamp("created_at").defaultNow(),
@@ -38,9 +38,9 @@ export const settings = pgTable("settings", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
-export const wishlistItems = pgTable("wishlist_items", {
+export const wishlistItems = pgTable("wishlist", {
   id: serial("id").primaryKey(),
-  userId: integer("user_id").references(() => users.id),
+  userId: text("user_id"), // References auth.users(id) - UUID
   productId: integer("product_id").references(() => products.id),
   createdAt: timestamp("created_at").defaultNow(),
 });
@@ -57,18 +57,35 @@ export const banners = pgTable("banners", {
   id: serial("id").primaryKey(),
   title: text("title").notNull(),
   subtitle: text("subtitle"),
-  imageUrl: text("image_url").notNull(),
-  buttonText: text("button_text"),
-  buttonLink: text("button_link"),
-  isActive: boolean("is_active").default(true),
+  image_url: text("image_url").notNull(),
+  button_text: text("button_text"),
+  button_link: text("button_link"),
+  is_active: boolean("is_active").default(true),
   order: integer("order").default(0),
   createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const orders = pgTable("orders", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").references(() => users.id),
+  orderNumber: text("order_number").notNull().unique(),
+  status: text("status").notNull().default("pending"), // pending, confirmed, shipped, delivered, cancelled
+  totalAmount: integer("total_amount").notNull(), // Amount in KSh (whole number)
+  items: jsonb("items").notNull(), // Array of order items
+  shippingAddress: jsonb("shipping_address"),
+  paymentMethod: text("payment_method").notNull(), // mpesa, card, etc.
+  paymentStatus: text("payment_status").notNull().default("pending"), // pending, paid, failed
+  phone: text("phone"), // Phone number used for this order
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
 });
 
 export const insertUserSchema = createInsertSchema(users).pick({
   username: true,
   password: true,
   phone: true,
+  allowMarketingUpdates: true,
 });
 
 export const insertProductSchema = createInsertSchema(products).omit({
@@ -97,6 +114,12 @@ export const insertBannerSchema = createInsertSchema(banners).omit({
   createdAt: true,
 });
 
+export const insertOrderSchema = createInsertSchema(orders).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
 export type User = typeof users.$inferSelect;
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type Product = typeof products.$inferSelect;
@@ -109,3 +132,5 @@ export type ChatMessage = typeof chatMessages.$inferSelect;
 export type InsertChatMessage = z.infer<typeof insertChatMessageSchema>;
 export type Banner = typeof banners.$inferSelect;
 export type InsertBanner = z.infer<typeof insertBannerSchema>;
+export type Order = typeof orders.$inferSelect;
+export type InsertOrder = z.infer<typeof insertOrderSchema>;

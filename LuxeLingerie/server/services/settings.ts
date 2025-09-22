@@ -1,6 +1,4 @@
-
-import { promises as fs } from 'fs';
-import path from 'path';
+import { supabase } from './supabase';
 
 interface Settings {
   store: {
@@ -23,9 +21,14 @@ interface Settings {
     personality: string;
     enabled: boolean;
   };
+  deliveryFee: {
+    nairobi: number;
+    other: number;
+  };
+  openai?: {
+    apiKey?: string;
+  };
 }
-
-const SETTINGS_FILE = path.join(process.cwd(), 'settings.json');
 
 const defaultSettings: Settings = {
   store: {
@@ -47,54 +50,80 @@ const defaultSettings: Settings = {
     name: process.env.ASSISTANT_NAME || "Mrs.L",
     personality: process.env.ASSISTANT_PERSONALITY || "Sophisticated, helpful, and knowledgeable about luxury lingerie",
     enabled: !!process.env.OPENAI_API_KEY
-  }
+  },
+  deliveryFee: {
+    nairobi: 300,
+    other: 450
+  },
+  openai: {
+    apiKey: process.env.OPENAI_API_KEY || ""
+  },
 };
 
 class SettingsService {
-  private settings: Settings | null = null;
-
   async getSettings(): Promise<Settings> {
-    if (this.settings) {
-      return this.settings;
+    // Fetch all settings keys from Supabase
+    const { data, error } = await supabase.from('settings').select('*');
+    if (error) {
+      console.error('Failed to fetch settings from Supabase:', error);
+      // fallback to defaults
+      return { ...defaultSettings };
     }
-
-    try {
-      const settingsData = await fs.readFile(SETTINGS_FILE, 'utf-8');
-      this.settings = { ...defaultSettings, ...JSON.parse(settingsData) };
-    } catch (error) {
-      // File doesn't exist or is invalid, use defaults
-      this.settings = defaultSettings;
-      await this.saveSettings(this.settings);
-    }
-
-    return this.settings;
+    const settingsMap = new Map<string, any>();
+    (data || []).forEach((row: any) => {
+      settingsMap.set(row.key, row.value);
+    });
+    // Merge with defaults
+    return {
+      ...defaultSettings,
+      ...Object.fromEntries(settingsMap),
+    };
   }
 
   async saveSettings(newSettings: Partial<Settings>): Promise<Settings> {
-    const currentSettings = await this.getSettings();
-    this.settings = {
-      store: { ...currentSettings.store, ...newSettings.store },
-      mpesa: { ...currentSettings.mpesa, ...newSettings.mpesa },
-      assistant: { ...currentSettings.assistant, ...newSettings.assistant }
-    };
-
-    try {
-      await fs.writeFile(SETTINGS_FILE, JSON.stringify(this.settings, null, 2));
-    } catch (error) {
-      console.error('Failed to save settings:', error);
-      throw new Error('Failed to save settings');
+    console.log('[SettingsService] saveSettings called with:', newSettings);
+    // Save each section as a separate key in the settings table
+    const updates = [];
+    for (const key of Object.keys(newSettings)) {
+      console.log(`[SettingsService] Upserting key: ${key}, value:`, (newSettings as any)[key]);
+      updates.push(
+        supabase.from('settings').upsert({
+          key,
+          value: (newSettings as any)[key],
+          updated_at: new Date().toISOString(),
+        })
+      );
     }
-
-    return this.settings;
+    const results = await Promise.all(updates);
+    console.log('[SettingsService] Upsert results:', results);
+    const finalSettings = await this.getSettings();
+    console.log('[SettingsService] Final settings after save:', finalSettings);
+    return finalSettings;
   }
 
   async updateMpesaSettings(mpesaSettings: Partial<Settings['mpesa']>): Promise<Settings> {
-    return this.saveSettings({ mpesa: mpesaSettings });
+    const currentSettings = await this.getSettings();
+    return this.saveSettings({ mpesa: { ...currentSettings.mpesa, ...mpesaSettings } });
   }
 
   async getMpesaSettings(): Promise<Settings['mpesa']> {
     const settings = await this.getSettings();
     return settings.mpesa;
+  }
+
+  async getOpenAIKey(): Promise<string> {
+    const { data, error } = await supabase.from('settings').select('value').eq('key', 'openai').single();
+    if (error || !data) return defaultSettings.openai?.apiKey || "";
+    return data.value?.apiKey || "";
+  }
+
+  async updateOpenAIKey(newKey: string): Promise<Settings> {
+    await supabase.from('settings').upsert({
+      key: 'openai',
+      value: { apiKey: newKey },
+      updated_at: new Date().toISOString(),
+    });
+    return this.getSettings();
   }
 }
 

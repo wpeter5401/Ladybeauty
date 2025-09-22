@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -11,19 +11,27 @@ interface ChatMessage {
   shouldHandoffToWhatsApp?: boolean;
 }
 
-export function useAIAssistant() {
+export function useAIAssistant(quickQuestionsProp?: string[], chatOpen?: boolean) {
   const { toast } = useToast();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sessionId] = useState(() => `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`);
 
-  const quickQuestions = [
-    "Find my size",
-    "Style advice",
-    "Gift ideas",
-    "Romantic sets",
-    "Everyday comfort",
-    "Special occasions"
-  ];
+  // Session-based quick questions
+  const [sessionQuickQuestions, setSessionQuickQuestions] = useState<string[]>(quickQuestionsProp || []);
+
+  useEffect(() => {
+    setSessionQuickQuestions(quickQuestionsProp || []);
+  }, [quickQuestionsProp]);
+
+  useEffect(() => {
+    if (chatOpen === false) {
+      setSessionQuickQuestions(quickQuestionsProp || []);
+    }
+  }, [chatOpen, quickQuestionsProp]);
+
+  const removeQuickQuestion = (question: string) => {
+    setSessionQuickQuestions(prev => prev.filter(q => q !== question));
+  };
 
   const chatMutation = useMutation({
     mutationFn: async (message: string) => {
@@ -93,9 +101,11 @@ export function useAIAssistant() {
     isLoading: chatMutation.isPending,
     sendMessage,
     clearChat,
-    quickQuestions,
+    quickQuestions: sessionQuickQuestions,
     sessionId,
     getRecommendedProducts,
+    removeQuickQuestion,
+    setSessionQuickQuestions,
   };
 }
 

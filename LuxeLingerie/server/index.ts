@@ -95,11 +95,7 @@ app.use((req, res, next) => {
   // this serves both the API and the client.
   // It is the only port that is not firewalled.
   const port = 5000;
-  server.listen({
-    port,
-    host: "0.0.0.0",
-    reusePort: true,
-  }, () => {
+  server.listen(port, () => {
     log(`🚀 Lady Beauty server running on port ${port}`);
     log(`💎 Luxury lingerie e-commerce platform ready`);
     log(`🤖 Mrs.L AI assistant enabled`);
