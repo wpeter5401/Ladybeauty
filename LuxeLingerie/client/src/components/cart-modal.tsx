@@ -1,11 +1,15 @@
 import { useState, useEffect } from "react";
-import { X, Plus, Minus, ShoppingBag } from "lucide-react";
+import { X, Plus, Minus, ShoppingBag, ArrowRight, Crown, Copy, CheckCircle2, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { PhoneInput } from "@/components/ui/phone-input";
 import { useCart } from "@/hooks/use-cart";
-import { useWishlist } from "@/hooks/use-wishlist";
 import { useToast } from "@/hooks/use-toast";
-import { PhoneSignupModal } from "./phone-signup-modal";
+import { useProducts } from "@/hooks/use-products";
+import { CheckoutPayment } from "./checkout-payment";
+import { OrderConfirmation } from "./order-confirmation";
+import { useLocation } from "wouter";
 
 interface CartModalProps {
   open: boolean;
@@ -70,15 +74,18 @@ const COUNTY_LOCATIONS: Record<string, string[]> = {
 
 export default function CartModal({ open, onClose }: CartModalProps) {
   const { toast } = useToast();
-  const { cartItems, removeFromCart, updateQuantity, getTotalPrice, clearCart } = useCart();
-  const { isAuthenticated } = useWishlist();
-  const [showSignup, setShowSignup] = useState(false);
+  const { cartItems, removeFromCart, updateQuantity, getTotalPrice, clearCart, addItem } = useCart();
+  const [, navigate] = useLocation();
+  
+  // Fetch featured products to show in empty cart state
+  const { data: featuredProducts = [] } = useProducts({ featured: true });
 
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState("");
   const [deliveryDetails, setDeliveryDetails] = useState({
     name: "",
     phone: "",
+    email: "",
     address: "",
     county: "Nairobi",
     location: "CBD",
@@ -88,20 +95,64 @@ export default function CartModal({ open, onClose }: CartModalProps) {
   const [settings, setSettings] = useState<any>(null);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<'auto' | 'manual'>('auto');
+  const [mpesaCode, setMpesaCode] = useState("");
+  const [checkoutStep, setCheckoutStep] = useState<'cart' | 'details' | 'payment' | 'confirmation'>('cart');
+  const [orderNumber, setOrderNumber] = useState("");
+  const [orderTrackingId, setOrderTrackingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!phoneNumber && deliveryDetails.phone) {
+      setPhoneNumber(deliveryDetails.phone);
+    }
+  }, [deliveryDetails.phone, phoneNumber]);
+
+  const proceedToPayment = async () => {
+    if (!deliveryDetails.name || !deliveryDetails.phone || !deliveryDetails.pickupPoint) {
+      toast({
+        title: "Missing details",
+        description: "Please fill in all delivery details",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setCheckoutStep('payment');
+  };
 
   useEffect(() => {
     async function fetchSettings() {
       setSettingsLoading(true);
       setSettingsError(null);
       try {
-        const res = await fetch("/api/admin/settings");
-        if (!res.ok) throw new Error("Failed to fetch settings");
+        const res = await fetch("/api/settings", {
+          signal: AbortSignal.timeout(5000) // 5 second timeout
+        });
+        
+        if (!res.ok) {
+          console.warn(`Settings API returned ${res.status}, using defaults`);
+          throw new Error(`Settings API returned ${res.status}`);
+        }
+        
+        const contentType = res.headers.get('content-type');
+        if (!contentType?.includes('application/json')) {
+          console.warn('Settings API returned non-JSON response, using defaults');
+          throw new Error('Invalid response format');
+        }
+        
         const data = await res.json();
         setSettings(data);
         // Set initial delivery fee based on default county
         setDeliveryFee(data.deliveryFee?.nairobi ?? 300);
       } catch (err: any) {
-        setSettingsError(err.message || "Failed to load settings");
+        console.warn('Settings fetch error (using defaults):', err.message);
+        // Don't set error, just use defaults - cart should still work
+        setSettings({
+          deliveryFee: { nairobi: 300, other: 500 },
+          mpesa: { enabled: false },
+          store: {}
+        });
+        setDeliveryFee(300);
       } finally {
         setSettingsLoading(false);
       }
@@ -109,58 +160,155 @@ export default function CartModal({ open, onClose }: CartModalProps) {
     fetchSettings();
   }, []);
 
-  const handleCheckout = async () => {
-    if (!isAuthenticated) {
-      setShowSignup(true);
-      return;
+  const createOrder = async (paymentMethodValue: 'mpesa_auto' | 'mpesa_manual', paymentStatusValue: string) => {
+    const response = await fetch('/api/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        items: cartItems,
+        totalAmount: grandTotal,
+        shippingAddress: deliveryDetails,
+        deliveryAddress: deliveryDetails,
+        customerName: deliveryDetails.name,
+        customerEmail: deliveryDetails.email,
+        customerPhone: deliveryDetails.phone,
+        paymentMethod: paymentMethodValue,
+        paymentStatus: paymentStatusValue,
+        phone: deliveryDetails.phone,
+        notes: mpesaCode ? `M-Pesa Code: ${mpesaCode}` : undefined,
+      }),
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      const text = await response.text().catch(() => '');
+      throw new Error(text || 'Unexpected response from server');
     }
-    if (!phoneNumber) {
+
+    const order = await response.json();
+    if (!response.ok) {
+      throw new Error(order?.message || 'Failed to create order');
+    }
+    const resolvedOrderNumber = order?.orderNumber || order?.order_number || "";
+    const resolvedTrackingId = order?.trackingId || order?.guest_order_tracking_id || null;
+    setOrderNumber(resolvedOrderNumber);
+    setOrderTrackingId(resolvedTrackingId);
+
+    if (typeof window !== 'undefined') {
+      if (resolvedOrderNumber) localStorage.setItem('lb_last_order_id', resolvedOrderNumber);
+      if (deliveryDetails.phone) localStorage.setItem('lb_last_order_phone', deliveryDetails.phone);
+      if (resolvedTrackingId) localStorage.setItem('lb_last_tracking_id', resolvedTrackingId);
+    }
+
+    // Reconcile cart after order is placed
+    clearCart();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent("lb:orders-updated"));
+    }
+
+    return order;
+  };
+
+  const handleCheckout = async (methodOverride?: 'auto' | 'manual') => {
+    // Validate delivery details
+    if (!deliveryDetails.name || !deliveryDetails.phone || !deliveryDetails.pickupPoint) {
       toast({
-        title: "Phone number required",
-        description: "Please enter your M-Pesa phone number",
+        title: "Missing details",
+        description: "Please fill in all delivery details",
         variant: "destructive"
       });
       return;
     }
-    if (!settings?.mpesa?.enabled) {
-      toast({
-        title: "M-Pesa unavailable",
-        description: "M-Pesa payments are currently disabled. Please try again later.",
-        variant: "destructive"
-      });
-      return;
+
+    const selectedMethod = methodOverride ?? paymentMethod;
+    if (methodOverride && methodOverride !== paymentMethod) {
+      setPaymentMethod(methodOverride);
     }
+
+    if (selectedMethod === 'auto') {
+      // Automatic M-Pesa STK Push
+      const stkPhone = phoneNumber || deliveryDetails.phone;
+      if (!stkPhone) {
+        toast({
+          title: "Phone number required",
+          description: "Please enter your M-Pesa phone number",
+          variant: "destructive"
+        });
+        return;
+      }
+      if (!phoneNumber && stkPhone) {
+        setPhoneNumber(stkPhone);
+      }
+      if (!settings?.mpesa?.enabled) {
+        toast({
+          title: "M-Pesa unavailable",
+          description: "Automatic M-Pesa is currently unavailable. Please use manual payment.",
+          variant: "destructive"
+        });
+        return;
+      }
+      setPaymentLoading(true);
+      try {
+        const order = await createOrder('mpesa_auto', 'pending');
+        const response = await fetch('/api/payments/mpesa/initiate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            phoneNumber: stkPhone,
+            amount: grandTotal,
+            accountReference: order?.orderNumber || `Order-${Date.now()}`,
+            transactionDesc: 'Lady Beauty Lingerie Purchase',
+            deliveryDetails,
+            items: cartItems
+          }),
+        });
+        const data = await response.json();
+        if (response.ok && data.responseCode === '0') {
+          setCheckoutStep('payment');
+          toast({
+            title: "Payment request sent!",
+            description: "Please check your phone and enter your M-Pesa PIN.",
+          });
+          const checkoutRequestID = data.checkoutRequestID;
+          pollPaymentStatus(checkoutRequestID);
+        } else {
+          throw new Error(data.message || 'Failed to initiate payment');
+        }
+      } catch (error: any) {
+        console.error('Checkout error:', error);
+        toast({
+          title: "Payment failed",
+          description: error.message || "Automatic M-Pesa failed. Please try manual payment.",
+          variant: "destructive"
+        });
+      } finally {
+        setPaymentLoading(false);
+      }
+    } else {
+      // Manual M-Pesa Payment
+      handleManualPayment();
+    }
+  };
+
+  const handleManualPayment = async () => {
     setPaymentLoading(true);
     try {
-      const response = await fetch('/api/payments/mpesa/initiate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          phoneNumber,
-          amount: grandTotal, // Amount in KSh (whole number)
-          accountReference: `Order-${Date.now()}`,
-          transactionDesc: 'Lady Beauty Lingerie Purchase'
-        }),
-      });
-      const data = await response.json();
-      if (response.ok && data.responseCode === '0') {
-        toast({
-          title: "Payment request sent!",
-          description: "Please check your phone and enter your M-Pesa PIN to complete the payment.",
-        });
-        // Poll for payment status
-        const checkoutRequestID = data.checkoutRequestID;
-        pollPaymentStatus(checkoutRequestID);
-      } else {
-        throw new Error(data.message || 'Failed to initiate payment');
-      }
-    } catch (error: any) {
-      console.error('Checkout error:', error);
+      await createOrder('mpesa_manual', 'awaiting_confirmation');
+      setCheckoutStep('confirmation');
+      
       toast({
-        title: "Payment failed",
-        description: error.message || "Failed to initiate M-Pesa payment. Please try again.",
+        title: "Order created!",
+        description: "Please complete payment and we'll confirm your order.",
+      });
+    } catch (error: any) {
+      console.error('Manual payment error:', error);
+      toast({
+        title: "Order failed",
+        description: error.message || "Failed to create order. Please try again.",
         variant: "destructive"
       });
     } finally {
@@ -191,7 +339,7 @@ export default function CartModal({ open, onClose }: CartModalProps) {
             description: "Your order has been confirmed. You will receive an SMS confirmation shortly.",
           });
           clearCart();
-          onClose();
+          setCheckoutStep('confirmation');
           return;
         } else if (data.resultCode && data.resultCode !== '1032') {
           // Payment failed (but not timeout)
@@ -246,24 +394,114 @@ export default function CartModal({ open, onClose }: CartModalProps) {
   return (
     <>
       <Dialog open={open} onOpenChange={onClose}>
-        <DialogContent className="max-w-md w-full max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
+        <DialogContent className="max-w-md w-full max-h-[90vh] sm:max-h-[85vh] flex flex-col p-0 overflow-hidden">
+          <DialogHeader className="px-6 pt-6 pb-4">
             <DialogTitle className="flex items-center space-x-2">
               <ShoppingBag className="h-5 w-5" />
               <span>Your Cart ({cartItems.length})</span>
             </DialogTitle>
           </DialogHeader>
 
-          {settingsLoading ? (
-            <div className="text-center py-8">Loading settings...</div>
-          ) : settingsError ? (
-            <div className="text-center py-8 text-red-500">{settingsError}</div>
-          ) : cartItems.length === 0 ? (
-            <div className="text-center py-8">
+          <ScrollArea className="flex-1 h-[70vh] sm:h-[65vh] px-1 overflow-y-auto">
+            <div className="px-6">
+            {cartItems.length === 0 ? (
+              <div className="text-center py-8">
               <ShoppingBag className="h-16 w-16 mx-auto text-muted-foreground mb-4" />
-              <p className="text-muted-foreground mb-4">Your cart is empty</p>
-              <Button onClick={onClose} className="btn-secondary">
-                Continue Shopping
+              <p className="text-lg font-semibold mb-2">Your cart is empty</p>
+              <p className="text-sm text-muted-foreground mb-6">
+                Explore our collection and add items to your cart
+              </p>
+              
+              {/* Featured Products Preview */}
+              {featuredProducts.length > 0 && (
+                <div className="mb-6 border-t pt-6">
+                  <h3 className="text-sm font-semibold mb-4 text-left">Featured Products</h3>
+                  <div className="space-y-3 max-h-48 overflow-y-auto">
+                    {featuredProducts.slice(0, 3).map((product) => (
+                      <div
+                        key={product.id}
+                        className="flex items-center gap-3 p-3 border rounded-lg hover:bg-secondary/5 cursor-pointer transition-colors"
+                        onClick={() => {
+                          addItem(product);
+                          toast({
+                            title: "Added to cart!",
+                            description: `${product.name} has been added to your cart`
+                          });
+                        }}
+                      >
+                        <img
+                          src={product.images?.[0] || "/placeholder.jpg"}
+                          alt={product.name}
+                          className="w-12 h-12 object-cover rounded"
+                        />
+                        <div className="flex-1 text-left">
+                          <p className="text-sm font-medium line-clamp-1">{product.name}</p>
+                          <p className="text-xs text-secondary font-semibold">
+                            KSh {(product.salePrice || product.price).toLocaleString()}
+                          </p>
+                        </div>
+                        <Plus className="h-4 w-4 text-secondary" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              
+              <div className="space-y-2">
+                <Button 
+                  onClick={onClose} 
+                  className="w-full btn-secondary flex items-center justify-center gap-2"
+                >
+                  Continue Shopping <ArrowRight className="h-4 w-4" />
+                </Button>
+                <Button 
+                  variant="outline" 
+                  className="w-full"
+                  onClick={() => {
+                    navigate("/");
+                    onClose();
+                  }}
+                >
+                  Back to Home
+                </Button>
+              </div>
+            </div>
+          ) : checkoutStep === 'confirmation' ? (
+            <OrderConfirmation
+              orderNumber={orderNumber}
+              trackingId={orderTrackingId}
+              totalAmount={grandTotal}
+              onClose={() => {
+                clearCart();
+                onClose();
+                setCheckoutStep('cart');
+              }}
+              paymentMethod={paymentMethod}
+              settings={settings}
+            />
+          ) : checkoutStep === 'payment' ? (
+            <div className="space-y-4">
+              <CheckoutPayment
+                totalAmount={grandTotal}
+                phoneNumber={phoneNumber}
+                setPhoneNumber={setPhoneNumber}
+                onPayAuto={() => {
+                  handleCheckout('auto');
+                }}
+                onPayManual={() => {
+                  handleCheckout('manual');
+                }}
+                isLoading={paymentLoading}
+                settings={settings}
+                mpesaCode={mpesaCode}
+                setMpesaCode={setMpesaCode}
+              />
+              <Button 
+                variant="outline"
+                className="w-full"
+                onClick={() => setCheckoutStep('cart')}
+              >
+                Back to Cart
               </Button>
             </div>
           ) : (
@@ -331,11 +569,18 @@ export default function CartModal({ open, onClose }: CartModalProps) {
                       onChange={e => setDeliveryDetails({ ...deliveryDetails, name: e.target.value })}
                       className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-secondary"
                     />
-                    <input
-                      type="tel"
-                      placeholder="Phone Number"
+                    <PhoneInput
                       value={deliveryDetails.phone}
-                      onChange={e => setDeliveryDetails({ ...deliveryDetails, phone: e.target.value })}
+                      onChange={phone => setDeliveryDetails({ ...deliveryDetails, phone })}
+                      label="Delivery Phone Number"
+                      id="delivery-phone"
+                      required
+                    />
+                    <input
+                      type="email"
+                      placeholder="Email (optional)"
+                      value={deliveryDetails.email}
+                      onChange={e => setDeliveryDetails({ ...deliveryDetails, email: e.target.value })}
                       className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-secondary"
                     />
                     <select
@@ -381,33 +626,16 @@ export default function CartModal({ open, onClose }: CartModalProps) {
                 </div>
 
                 <div className="space-y-3">
-                  {isAuthenticated && (
-                    <div className="space-y-2">
-                      <label className="text-sm font-medium">M-Pesa Phone Number</label>
-                      <input
-                        type="tel"
-                        placeholder="0700000000"
-                        value={phoneNumber}
-                        onChange={(e) => setPhoneNumber(e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-secondary"
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        Enter your M-Pesa registered phone number
-                      </p>
-                    </div>
-                  )}
                   <Button 
                     className="w-full btn-secondary"
-                    onClick={handleCheckout}
+                    onClick={proceedToPayment}
                     disabled={paymentLoading}
                   >
-                    {paymentLoading 
-                      ? "Processing..." 
-                      : isAuthenticated 
-                        ? "Pay with M-Pesa" 
-                        : "Sign Up to Checkout"
-                    }
+                    Continue to Payment
                   </Button>
+                  <p className="text-xs text-muted-foreground text-center">
+                    We'll use your phone number to track your order.
+                  </p>
                   <Button 
                     variant="outline"
                     className="w-full"
@@ -418,18 +646,12 @@ export default function CartModal({ open, onClose }: CartModalProps) {
                 </div>
               </div>
             </div>
-          )}
+            )}
+            </div>
+          </ScrollArea>
         </DialogContent>
       </Dialog>
 
-      <PhoneSignupModal 
-        open={showSignup} 
-        onClose={() => setShowSignup(false)}
-        onSuccess={() => {
-          setShowSignup(false);
-          handleCheckout();
-        }}
-      />
     </>
   );
 }

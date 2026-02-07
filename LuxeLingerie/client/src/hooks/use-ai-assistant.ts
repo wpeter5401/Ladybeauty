@@ -9,9 +9,14 @@ interface ChatMessage {
   suggestions?: string[];
   productRecommendations?: number[];
   shouldHandoffToWhatsApp?: boolean;
+  whatsappNumber?: string;
 }
 
-export function useAIAssistant(quickQuestionsProp?: string[], chatOpen?: boolean) {
+export function useAIAssistant(
+  quickQuestionsProp?: string[],
+  chatOpen?: boolean,
+  isAdmin?: boolean,
+) {
   const { toast } = useToast();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sessionId] = useState(() => `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`);
@@ -35,10 +40,15 @@ export function useAIAssistant(quickQuestionsProp?: string[], chatOpen?: boolean
 
   const chatMutation = useMutation({
     mutationFn: async (message: string) => {
-      const response = await apiRequest("POST", "/api/chat", {
-        message,
-        sessionId,
-      });
+      const response = await apiRequest(
+        "POST",
+        "/api/chat",
+        {
+          message,
+          sessionId,
+        },
+        Boolean(isAdmin), // send auth only for admin to allow backend to detect admin scope
+      );
       return response.json();
     },
     onSuccess: (data, message) => {
@@ -48,6 +58,7 @@ export function useAIAssistant(quickQuestionsProp?: string[], chatOpen?: boolean
         suggestions: data.suggestions,
         productRecommendations: data.productRecommendations,
         shouldHandoffToWhatsApp: data.shouldHandoffToWhatsApp,
+        whatsappNumber: data.whatsappNumber,
       };
 
       setMessages(prev => [...prev, newMessage]);

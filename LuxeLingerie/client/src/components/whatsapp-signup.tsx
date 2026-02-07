@@ -1,15 +1,14 @@
 import { useState } from "react";
-import { Phone, MessageCircle } from "lucide-react";
+import { MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PhoneInput } from "@/components/ui/phone-input";
 import { useToast } from "@/hooks/use-toast";
+import { formatKenyanPhone, validateKenyanPhone } from "@/lib/phone-utils";
 
 interface WhatsAppSignupProps {
   title: string;
   description: string;
-  placeholder?: string;
   buttonText?: string;
   onSubmit?: (phoneNumber: string) => void;
 }
@@ -17,7 +16,6 @@ interface WhatsAppSignupProps {
 export default function WhatsAppSignup({ 
   title, 
   description, 
-  placeholder = "e.g., +254 700 000 000",
   buttonText = "Get Updates",
   onSubmit 
 }: WhatsAppSignupProps) {
@@ -37,12 +35,11 @@ export default function WhatsAppSignup({
       return;
     }
 
-    // Basic phone number validation
-    const phoneRegex = /^(\+254|0)[7-9]\d{8}$/;
-    if (!phoneRegex.test(phone.replace(/\s/g, ''))) {
+    // Validate phone number
+    if (!validateKenyanPhone(phone)) {
       toast({
         title: "Invalid phone number",
-        description: "Please enter a valid Kenyan phone number",
+        description: "Please enter a valid Kenyan phone number (e.g., 0712345678)",
         variant: "destructive"
       });
       return;
@@ -51,8 +48,9 @@ export default function WhatsAppSignup({
     setIsLoading(true);
 
     try {
+      const formattedPhone = formatKenyanPhone(phone);
       if (onSubmit) {
-        await onSubmit(phone);
+        await onSubmit(formattedPhone);
       }
       
       toast({
@@ -85,24 +83,14 @@ export default function WhatsAppSignup({
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="phone-whatsapp" className="text-sm font-medium">
-              WhatsApp Number
-            </Label>
-            <div className="relative">
-              <Phone className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                type="tel"
-                id="phone-whatsapp"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder={placeholder}
-                required
-                className="pl-10"
-                disabled={isLoading}
-              />
-            </div>
-          </div>
+          <PhoneInput
+            value={phone}
+            onChange={setPhone}
+            label="WhatsApp Number"
+            id="phone-whatsapp"
+            required
+            disabled={isLoading}
+          />
           
           <Button 
             type="submit" 

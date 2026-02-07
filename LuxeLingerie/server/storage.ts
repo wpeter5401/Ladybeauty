@@ -360,8 +360,16 @@ export class MemStorage implements IStorage {
       phone: order.phone ?? null,
       status: order.status ?? 'pending',
       shippingAddress: order.shippingAddress ?? {},
+      deliveryAddress: order.deliveryAddress ?? order.shippingAddress ?? {},
       paymentStatus: order.paymentStatus ?? 'pending',
+      customerName: order.customerName ?? null,
+      customerEmail: order.customerEmail ?? null,
+      customerPhone: order.customerPhone ?? null,
+      guestPhone: order.guestPhone ?? null,
+      guestOrderTrackingId: order.guestOrderTrackingId ?? null,
       notes: order.notes ?? null,
+      mpesaReceiptNumber: order.mpesaReceiptNumber ?? null,
+      adminNotes: order.adminNotes ?? null,
     };
     this.orders.set(id, newOrder);
     return newOrder;

@@ -32,6 +32,10 @@ export const products = pgTable("products", {
 export const settings = pgTable("settings", {
   id: serial("id").primaryKey(),
   whatsappNumber: text("whatsapp_number"), // Global WhatsApp business number
+  mpesaPaybill: text("mpesa_paybill"), // M-Pesa Paybill number
+  mpesaTill: text("mpesa_till"), // M-Pesa Till number
+  mpesaPhone: text("mpesa_phone"), // M-Pesa phone number for manual payments
+  mpesaAccountName: text("mpesa_account_name"), // Account name for reference
   socialLinks: jsonb("social_links"), // Global social media links
   companyInfo: jsonb("company_info"), // Company information
   createdAt: timestamp("created_at").defaultNow(),
@@ -73,10 +77,18 @@ export const orders = pgTable("orders", {
   totalAmount: integer("total_amount").notNull(), // Amount in KSh (whole number)
   items: jsonb("items").notNull(), // Array of order items
   shippingAddress: jsonb("shipping_address"),
-  paymentMethod: text("payment_method").notNull(), // mpesa, card, etc.
-  paymentStatus: text("payment_status").notNull().default("pending"), // pending, paid, failed
+  deliveryAddress: jsonb("delivery_address"),
+  customerName: text("customer_name"),
+  customerEmail: text("customer_email"),
+  customerPhone: text("customer_phone"),
+  guestPhone: text("guest_phone"),
+  guestOrderTrackingId: text("guest_order_tracking_id"),
+  paymentMethod: text("payment_method").notNull(), // mpesa_auto, mpesa_manual, card, etc.
+  paymentStatus: text("payment_status").notNull().default("pending"), // pending, paid, failed, awaiting_confirmation
+  mpesaReceiptNumber: text("mpesa_receipt_number"), // M-Pesa transaction code
   phone: text("phone"), // Phone number used for this order
   notes: text("notes"),
+  adminNotes: text("admin_notes"), // Internal admin notes for reconciliation
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });

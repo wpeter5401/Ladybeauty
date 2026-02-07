@@ -3,7 +3,11 @@ import type { InsertBanner } from "@shared/schema";
 
 // Get all banners
 export async function getBanners() {
-  const { data, error } = await supabase.from("banners").select("*").order("order", { ascending: true });
+  const { data, error } = await supabase
+    .from("banners")
+    .select("*")
+    .or("is_active.eq.true,is_active.is.null")
+    .order("order", { ascending: true });
   if (error) throw error;
   return data;
 }

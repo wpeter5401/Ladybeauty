@@ -6,7 +6,6 @@ import { supabaseProductService } from "./services/supabase";
 import { getMrsLResponse, getProductSearchSuggestions } from "./services/openai";
 import { 
   insertProductSchema, 
-  insertWishlistItemSchema, 
   insertChatMessageSchema,
   insertBannerSchema 
 } from "@shared/schema";
@@ -16,6 +15,17 @@ import { promises as fs } from 'fs';
 import { supabase } from "./services/supabase";
 import * as supabaseBanners from "./services/supabase-banners";
 import { settingsService } from './services/settings';
+import { handleColorExtraction } from "../handlers/colors/extract";
+import { getSeoEntities, buildProductInternalLinks, buildSitemapEntries } from "../lib/services/seo";
+import {
+  buildImageAlt,
+  buildImageFilename,
+  buildProductDescription,
+  buildProductSchema,
+  buildProductTitle,
+  buildProductUrl,
+  SEO_DOMAIN,
+} from "../shared/seo";
 
 // Configure multer for file uploads
 const uploadDir = path.join(process.cwd(), 'uploads');
@@ -53,32 +63,25 @@ declare module "express-session" {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  // Authentication middleware
-  const requireAuth = (req: Request & { session: { userId?: number } }, res: any, next: any) => {
-    if (!req.session.userId) {
-      return res.status(401).json({ message: "Authentication required" });
-    }
-    next();
+  const getDomain = (req: Request) => {
+    const host = (req.headers["x-forwarded-host"] || req.headers.host) as string | undefined;
+    const proto = (req.headers["x-forwarded-proto"] as string | undefined) || "https";
+    return host ? `${proto}://${host}` : SEO_DOMAIN;
   };
-
   const requireAdmin = async (req: any, res: any, next: any) => {
     try {
-      // Get the authorization header
       const authHeader = req.headers.authorization;
       if (!authHeader || !authHeader.startsWith('Bearer ')) {
         return res.status(401).json({ message: "Authentication required" });
       }
 
       const token = authHeader.substring(7);
-      
-      // Verify the JWT token with Supabase
+
       const { data: { user }, error } = await supabase.auth.getUser(token);
-      
       if (error || !user) {
         return res.status(401).json({ message: "Invalid token" });
       }
 
-      // Check if user is admin by looking up in user_profiles table
       const { data: profile, error: profileError } = await supabase
         .from('user_profiles')
         .select('is_admin')
@@ -89,7 +92,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Admin access required" });
       }
 
-      // Add user info to request for later use
       req.user = user;
       req.isAdmin = true;
       next();
@@ -98,246 +100,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return res.status(500).json({ message: "Authentication error" });
     }
   };
-
-  // Auth routes
-  app.post("/api/auth/register", async (req, res) => {
-    try {
-      const { username, password, phone } = req.body;
-
-      if (!username || !password) {
-        return res.status(400).json({ message: "Username and password are required" });
-      }
-
-      // Check if user already exists
-      const existingUser = await storage.getUserByUsername(username);
-      if (existingUser) {
-        return res.status(409).json({ message: "Username already exists" });
-      }
-
-      // Create new user
-      const user = await storage.createUser({ username, password, phone });
-      req.session.userId = user.id;
-
-      res.status(201).json({ 
-        user: { id: user.id, username: user.username, isAdmin: user.isAdmin } 
-      });
-    } catch (error) {
-      res.status(500).json({ message: "Registration failed" });
-    }
-  });
-
-  app.post("/api/auth/login", async (req, res) => {
-    try {
-      const { username, password, phone } = req.body;
-
-      let user;
-      if (phone) {
-        // M-Pesa phone number login
-        user = await storage.getUserByPhone(phone);
-        if (!user) {
-          // Create new user with phone number
-          user = await storage.createUser({ 
-            username: phone, 
-            password: "temp", 
-            phone 
-          });
-        }
-      } else {
-        // Traditional login
-        user = await storage.getUserByUsername(username);
-        if (!user || user.password !== password) {
-          return res.status(401).json({ message: "Invalid credentials" });
-        }
-      }
-
-      req.session.userId = user.id;
-      res.json({ user: { id: user.id, username: user.username, isAdmin: user.isAdmin } });
-    } catch (error) {
-      res.status(500).json({ message: "Login failed" });
-    }
-  });
-
-  app.post("/api/auth/logout", (req, res) => {
-    req.session.destroy(() => {
-      res.json({ message: "Logged out successfully" });
-    });
-  });
-
-  app.get("/api/auth/me", async (req, res) => {
-    if (!req.session.userId) {
-      return res.status(401).json({ message: "Not authenticated" });
-    }
-
-    const user = await storage.getUser(req.session.userId);
-    if (!user) {
-      return res.status(404).json({ message: "User not found" });
-    }
-
-    res.json({ 
-      user: { 
-        id: user.id, 
-        username: user.username, 
-        phone: user.phone,
-        isAdmin: user.isAdmin,
-        allowMarketingUpdates: user.allowMarketingUpdates
-      } 
-    });
-  });
-
-  // Profile routes
-  app.put("/api/profile", requireAuth, async (req: any, res) => {
-    try {
-      const { username, phone, allowMarketingUpdates } = req.body;
-      const updates: any = {};
-      
-      if (username !== undefined) updates.username = username;
-      if (phone !== undefined) updates.phone = phone;
-      if (allowMarketingUpdates !== undefined) updates.allowMarketingUpdates = allowMarketingUpdates;
-
-      const updatedUser = await storage.updateUser(req.session.userId!, updates);
-      if (!updatedUser) {
-        return res.status(404).json({ message: "User not found" });
-      }
-
-      res.json({ 
-        user: { 
-          id: updatedUser.id, 
-          username: updatedUser.username, 
-          phone: updatedUser.phone,
-          isAdmin: updatedUser.isAdmin,
-          allowMarketingUpdates: updatedUser.allowMarketingUpdates
-        } 
-      });
-    } catch (error) {
-      res.status(500).json({ message: "Failed to update profile" });
-    }
-  });
-
-  // Phone verification routes
-  app.post("/api/auth/send-otp", async (req, res) => {
-    try {
-      const { phone } = req.body;
-      
-      if (!phone) {
-        return res.status(400).json({ message: "Phone number is required" });
-      }
-
-      // Validate phone format (07XXXXXXXX or +2547XXXXXXXX)
-      const phoneRegex = /^(07\d{8}|\+2547\d{8})$/;
-      if (!phoneRegex.test(phone)) {
-        return res.status(400).json({ 
-          message: "Invalid phone format. Use 07XXXXXXXX or +2547XXXXXXXX" 
-        });
-      }
-
-      // In a real app, you would send OTP via WhatsApp/SMS here
-      // For demo purposes, we'll just return success
-      res.json({ 
-        message: "OTP sent successfully",
-        // In production, don't return the OTP in response
-        otp: "123456" // Demo OTP
-      });
-    } catch (error) {
-      res.status(500).json({ message: "Failed to send OTP" });
-    }
-  });
-
-  app.post("/api/auth/verify-otp", async (req, res) => {
-    try {
-      const { phone, otp } = req.body;
-      
-      if (!phone || !otp) {
-        return res.status(400).json({ message: "Phone and OTP are required" });
-      }
-
-      // In a real app, you would verify the OTP here
-      // For demo purposes, we'll accept "123456" as valid
-      if (otp !== "123456") {
-        return res.status(400).json({ message: "Invalid OTP" });
-      }
-
-      // Find or create user
-      let user = await storage.getUserByPhone(phone);
-      if (!user) {
-        user = await storage.createUser({ 
-          username: phone, 
-          password: "temp", 
-          phone,
-          allowMarketingUpdates: false
-        });
-      }
-
-      req.session.userId = user.id;
-      res.json({ 
-        user: { 
-          id: user.id, 
-          username: user.username, 
-          phone: user.phone,
-          isAdmin: user.isAdmin,
-          allowMarketingUpdates: user.allowMarketingUpdates
-        } 
-      });
-    } catch (error) {
-      res.status(500).json({ message: "Failed to verify OTP" });
-    }
-  });
-
-  // Order routes
-  app.get("/api/orders", requireAuth, async (req: any, res) => {
-    try {
-      const orders = await storage.getOrders(req.session.userId!);
-      res.json(orders);
-    } catch (error) {
-      res.status(500).json({ message: "Failed to fetch orders" });
-    }
-  });
-
-  app.get("/api/orders/:id", requireAuth, async (req: any, res) => {
-    try {
-      const order = await storage.getOrder(parseInt(req.params.id));
-      if (!order) {
-        return res.status(404).json({ message: "Order not found" });
-      }
-      
-      // Ensure user can only access their own orders
-      if (order.userId !== req.session.userId) {
-        return res.status(403).json({ message: "Access denied" });
-      }
-      
-      res.json(order);
-    } catch (error) {
-      res.status(500).json({ message: "Failed to fetch order" });
-    }
-  });
-
-  app.post("/api/orders", requireAuth, async (req: any, res) => {
-    try {
-      const { items, totalAmount, shippingAddress, paymentMethod, phone, notes } = req.body;
-      
-      if (!items || !totalAmount || !paymentMethod) {
-        return res.status(400).json({ message: "Missing required order information" });
-      }
-
-      const orderNumber = `ORD-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-      
-      const order = await storage.createOrder({
-        userId: req.session.userId!,
-        orderNumber,
-        status: "pending",
-        totalAmount,
-        items,
-        shippingAddress,
-        paymentMethod,
-        paymentStatus: "pending",
-        phone,
-        notes
-      });
-
-      res.status(201).json(order);
-    } catch (error) {
-      res.status(500).json({ message: "Failed to create order" });
-    }
-  });
 
   // Product routes
   app.get("/api/products", async (req, res) => {
@@ -351,6 +113,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           [parseInt(req.query.minPrice as string), parseInt(req.query.maxPrice as string)] as [number, number] : undefined,
         search: req.query.search as string,
         featured: req.query.featured === 'true' ? true : undefined,
+        sort: (req.query.sort as string) || 'featured',
+        offset: req.query.offset ? parseInt(req.query.offset as string) : 0,
+        limit: req.query.limit ? parseInt(req.query.limit as string) : 12,
       };
 
       const products = await supabaseProductService.getProducts(filters);
@@ -358,6 +123,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error('Error fetching products:', error);
       res.status(500).json({ message: "Failed to fetch products" });
+    }
+  });
+
+  app.get("/api/products/colors", async (_req, res) => {
+    try {
+      const colors = await supabaseProductService.getAvailableColors();
+      res.json(colors);
+    } catch (error) {
+      console.error('Error fetching available colors:', error);
+      res.status(500).json({ message: "Failed to fetch colors" });
+    }
+  });
+
+  app.get("/api/products/price-range", async (_req, res) => {
+    try {
+      const range = await supabaseProductService.getPriceRange();
+      if (!range) return res.status(200).json({ min: 0, max: 0 });
+      res.json(range);
+    } catch (error) {
+      console.error('Error fetching price range:', error);
+      res.status(500).json({ message: "Failed to fetch price range" });
     }
   });
 
@@ -371,6 +157,324 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error('Error fetching product:', error);
       res.status(500).json({ message: "Failed to fetch product" });
+    }
+  });
+
+  // SEO entities endpoint
+  app.get("/api/seo/entities", async (_req, res) => {
+    try {
+      const entities = await getSeoEntities();
+      res.json({
+        categories: entities.categories,
+        moods: entities.moods,
+        colors: entities.colors,
+        sizes: entities.sizes,
+        locations: entities.locations,
+      });
+    } catch (error) {
+      console.error("Failed to build SEO entities:", error);
+      res.status(500).json({ message: "Failed to build SEO entities" });
+    }
+  });
+
+  // SEO product metadata endpoint (slug or id)
+  app.get("/api/seo/product/:slug", async (req, res) => {
+    try {
+      const slug = req.params.slug;
+      const match = slug.match(/-(\d+)$/);
+      const id = match ? Number(match[1]) : Number(req.query.id);
+
+      if (!id) {
+        return res.status(400).json({ message: "Invalid product identifier" });
+      }
+
+      const product = await supabaseProductService.getProduct(id);
+      if (!product) {
+        return res.status(404).json({ message: "Product not found" });
+      }
+
+      const domain = getDomain(req);
+      const title = buildProductTitle(product);
+      const description = buildProductDescription(product);
+      const url = buildProductUrl(product, domain);
+      const schema = buildProductSchema(product, domain);
+      const images = (product.images || []).map((image, index) => ({
+        url: image.startsWith("http") ? image : `${domain}${image.startsWith("/") ? "" : "/"}${image}`,
+        alt: buildImageAlt(product, index),
+        filename: buildImageFilename(product, index),
+      }));
+
+      const internalLinks = buildProductInternalLinks(product, domain);
+
+      res.json({ meta: { title, description, url }, schema, images, internalLinks });
+    } catch (error) {
+      console.error("Failed to build product SEO:", error);
+      res.status(500).json({ message: "Failed to build product SEO" });
+    }
+  });
+
+  // SEO sitemap endpoint
+  app.get("/api/sitemap.xml", async (req, res) => {
+    try {
+      const domain = getDomain(req);
+      const { products } = await getSeoEntities();
+      const entries = buildSitemapEntries(products, domain);
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n` +
+        `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+        entries.map((entry) => {
+          return `  <url>\n    <loc>${entry.loc}</loc>\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`;
+        }).join("\n") +
+        `\n</urlset>`;
+
+      res.setHeader("Content-Type", "application/xml");
+      res.status(200).send(xml);
+    } catch (error) {
+      console.error("Failed to build sitemap:", error);
+      res.status(500).json({ message: "Failed to build sitemap" });
+    }
+  });
+
+  // Public settings endpoint (used by cart modal)
+  app.get("/api/settings", async (req, res) => {
+    try {
+      const settings = await settingsService.getSettings();
+      // Return only public-safe settings (delivery fees, store name, etc.)
+      // Don't return sensitive data like API keys
+      const publicSettings = {
+        store: settings.store || {},
+        mpesa: {
+          enabled: settings.mpesa?.enabled || false,
+          businessShortCode: settings.mpesa?.businessShortCode,
+        },
+        mpesaPaybill: settings.manualPayment?.mpesaPaybill || "",
+        mpesaTill: settings.manualPayment?.mpesaTill || "",
+        mpesaPhone: settings.manualPayment?.mpesaPhone || "",
+        mpesaAccountName: settings.manualPayment?.mpesaAccountName || settings.manualPayment?.accountName || settings.store?.name || "",
+        whatsappNumber: settings.whatsappNumber || settings.store?.contactPhone || "",
+        manualPayment: settings.manualPayment || {},
+        deliveryFee: settings.deliveryFee || {},
+      };
+      res.json(publicSettings);
+    } catch (error) {
+      console.error('Failed to get public settings:', error);
+      // Return defaults if settings service fails
+      res.json({
+        store: {},
+        mpesa: { enabled: false },
+        mpesaPaybill: "",
+        mpesaTill: "",
+        mpesaPhone: "",
+        mpesaAccountName: "",
+        whatsappNumber: "",
+        manualPayment: {},
+        deliveryFee: { nairobi: 300 },
+      });
+    }
+  });
+
+  // Guest order creation (used by checkout)
+  app.post("/api/orders", async (req, res) => {
+    try {
+      const {
+        items,
+        totalAmount,
+        shippingAddress,
+        paymentMethod,
+        paymentStatus,
+        phone,
+        notes,
+        customerName,
+        customerEmail,
+        customerPhone,
+        deliveryAddress,
+      } = req.body || {};
+
+      if (!items || !totalAmount || !paymentMethod) {
+        return res.status(400).json({ message: "Missing required order information" });
+      }
+
+      const resolvedName = customerName || shippingAddress?.name || null;
+      const resolvedPhone = customerPhone || shippingAddress?.phone || phone || null;
+      const resolvedEmail = customerEmail || shippingAddress?.email || null;
+      const resolvedDeliveryAddress = deliveryAddress || shippingAddress || null;
+
+      if (!resolvedPhone) {
+        return res.status(400).json({ message: "Phone number is required for guest orders" });
+      }
+
+      const orderNumber = `ORD-${Date.now()}-${Math.random().toString(36).substr(2, 9).toUpperCase()}`;
+
+      const { data, error } = await supabase
+        .from('orders')
+        .insert({
+          order_number: orderNumber,
+          status: 'pending',
+          total_amount: totalAmount,
+          items,
+          shipping_address: shippingAddress,
+          delivery_address: resolvedDeliveryAddress,
+          customer_name: resolvedName,
+          customer_email: resolvedEmail,
+          customer_phone: resolvedPhone,
+          guest_phone: resolvedPhone,
+          payment_method: paymentMethod,
+          payment_status: paymentStatus || 'pending',
+          phone: resolvedPhone,
+          notes,
+          user_id: null,
+        })
+        .select()
+        .single();
+
+      if (error) {
+        console.error('Order create error:', error);
+        return res.status(500).json({ message: "Failed to create order" });
+      }
+
+      return res.status(201).json({
+        orderNumber: data.order_number,
+        trackingId: data.guest_order_tracking_id,
+        order: data,
+      });
+    } catch (error) {
+      console.error('Order create error:', error);
+      res.status(500).json({ message: "Failed to create order" });
+    }
+  });
+
+  // Guest order lookup (phone + order ID/tracking ID)
+  app.post("/api/orders/guest-lookup", async (req, res) => {
+    try {
+      const { phone, orderId } = req.body || {};
+
+      if (!phone || !orderId) {
+        return res.status(400).json({ message: 'Phone number and order ID are required' });
+      }
+
+      const normalizedPhone = phone.replace(/\D/g, '');
+      if (normalizedPhone.length < 9) {
+        return res.status(400).json({ message: 'Invalid phone number' });
+      }
+
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId);
+      const isNumeric = /^\d+$/.test(orderId);
+      const filters = [`order_number.eq.${orderId}`];
+      if (isUuid) filters.push(`guest_order_tracking_id.eq.${orderId}`);
+      if (isNumeric) filters.push(`id.eq.${orderId}`);
+
+      const { data: order, error } = await supabase
+        .from('orders')
+        .select(`
+          id,
+          order_number,
+          customer_name,
+          customer_email,
+          customer_phone,
+          delivery_address,
+          total_amount,
+          status,
+          payment_method,
+          items,
+          created_at,
+          updated_at,
+          guest_phone,
+          guest_order_tracking_id
+        `)
+        .or(filters.join(','))
+        .single();
+
+      if (error && error.code !== 'PGRST116') {
+        console.error('Guest lookup error:', error);
+        return res.status(500).json({ message: 'Failed to lookup order' });
+      }
+
+      if (!order) {
+        return res.status(404).json({ message: 'Order not found. Please check the order ID and try again.' });
+      }
+
+      const orderPhone = (order.guest_phone || order.customer_phone || '').replace(/\D/g, '');
+      if (orderPhone !== normalizedPhone) {
+        return res.status(403).json({ message: 'Phone number does not match this order' });
+      }
+
+      return res.status(200).json({
+        order: {
+          orderId: order.order_number || order.id,
+          trackingId: order.guest_order_tracking_id,
+          customerName: order.customer_name,
+          customerEmail: order.customer_email,
+          customerPhone: order.customer_phone || order.guest_phone,
+          deliveryAddress: order.delivery_address,
+          items: order.items || [],
+          totalAmount: order.total_amount,
+          status: order.status,
+          paymentMethod: order.payment_method,
+          createdAt: order.created_at,
+          updatedAt: order.updated_at,
+          canEdit: false,
+          canTrack: true,
+        },
+        canTrack: true,
+        message: 'Order found successfully',
+      });
+    } catch (error) {
+      console.error('Guest lookup error:', error);
+      res.status(500).json({ message: 'Failed to lookup order' });
+    }
+  });
+
+  // Guest order list (phone-only)
+  app.post("/api/orders/guest-list", async (req, res) => {
+    try {
+      const { phone } = req.body || {};
+
+      if (!phone) {
+        return res.status(400).json({ message: 'Phone number is required' });
+      }
+
+      const normalizedPhone = phone.replace(/\D/g, '');
+      if (normalizedPhone.length < 9) {
+        return res.status(400).json({ message: 'Invalid phone number' });
+      }
+
+      const { data, error } = await supabase
+        .from('orders')
+        .select(`
+          id,
+          order_number,
+          customer_name,
+          customer_phone,
+          guest_phone,
+          total_amount,
+          status,
+          payment_method,
+          created_at,
+          guest_order_tracking_id
+        `)
+        .or(`guest_phone.ilike.%${normalizedPhone}%,customer_phone.ilike.%${normalizedPhone}%`)
+        .order('created_at', { ascending: false })
+        .limit(5);
+
+      if (error) {
+        console.error('Guest list error:', error);
+        return res.status(500).json({ message: 'Failed to load orders' });
+      }
+
+      res.json({
+        orders: (data || []).map((order) => ({
+          orderId: order.order_number || order.id,
+          trackingId: order.guest_order_tracking_id,
+          customerName: order.customer_name,
+          customerPhone: order.customer_phone || order.guest_phone,
+          totalAmount: order.total_amount,
+          status: order.status,
+          paymentMethod: order.payment_method,
+          createdAt: order.created_at,
+        }))
+      });
+    } catch (error) {
+      console.error('Guest list error:', error);
+      res.status(500).json({ message: 'Failed to load orders' });
     }
   });
 
@@ -420,44 +524,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Wishlist routes
-  app.get("/api/wishlist", requireAuth, async (req: any, res) => {
-    try {
-      const items = await storage.getWishlistItems(req.session.userId!);
-      res.json(items);
-    } catch (error) {
-      res.status(500).json({ message: "Failed to fetch wishlist" });
-    }
-  });
-
-  app.post("/api/wishlist", requireAuth, async (req: any, res) => {
-    try {
-      const itemData = insertWishlistItemSchema.parse({
-        ...req.body,
-        userId: req.session.userId
-      });
-      const item = await storage.addToWishlist(itemData);
-      res.status(201).json(item);
-    } catch (error) {
-      res.status(400).json({ message: "Failed to add to wishlist" });
-    }
-  });
-
-  app.delete("/api/wishlist/:productId", requireAuth, async (req: any, res) => {
-    try {
-      const success = await storage.removeFromWishlist(
-        req.session.userId!, 
-        parseInt(req.params.productId)
-      );
-      if (!success) {
-        return res.status(404).json({ message: "Wishlist item not found" });
-      }
-      res.json({ message: "Removed from wishlist" });
-    } catch (error) {
-      res.status(500).json({ message: "Failed to remove from wishlist" });
-    }
-  });
-
   // AI Assistant routes
   app.post("/api/chat", async (req, res) => {
     try {
@@ -467,24 +533,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!message || !sessionId) {
         return res.status(400).json({ message: "Message and session ID are required" });
       }
-
-      // Check if OpenAI API key is configured
-      const { settingsService } = await import('./services/settings');
-      const openaiKey = await settingsService.getOpenAIKey();
-      if (!openaiKey) {
-        console.error("OpenAI API key not configured");
-        return res.json({
-          message: "Mrs.L is temporarily unavailable. Please check with admin that the OpenAI API key is configured.",
-          suggestions: ["Contact admin", "Try again later"],
-          shouldHandoffToWhatsApp: true,
-        });
-      }
-
-      // Get chat history
-      const history = await storage.getChatHistory(sessionId);
-
-      // Get current products for context
-      const products = await supabaseProductService.getProducts({ featured: true });
 
       // Check if user is admin (by checking authorization header)
       let isAdmin = false;
@@ -508,10 +556,48 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      // Get AI response with admin context
+      // Check if AI API key is configured
+      const { settingsService } = await import('./services/settings');
+      const openaiKey = await settingsService.getOpenAIKey();
+      if (!openaiKey) {
+        console.error("AI API key not configured");
+        let whatsappFallback = "";
+        try {
+          const settings = await settingsService.getSettings();
+          whatsappFallback = settings?.whatsappNumber || "";
+        } catch (error) {
+          console.error('Error fetching WhatsApp fallback:', error);
+        }
+        return res.json({
+          message: isAdmin
+            ? "Mrs.L is temporarily unavailable. Please check that the AI API key is configured in AI Settings."
+            : "Mrs.L is temporarily unavailable. Please contact support.",
+          suggestions: isAdmin ? ["Check AI settings", "Try again later"] : ["Contact WhatsApp support"],
+          shouldHandoffToWhatsApp: true,
+          whatsappNumber: whatsappFallback,
+        });
+      }
+
+      // Get chat history
+      const history = await storage.getChatHistory(sessionId);
+
+      // Get current products for context
+      const products = await supabaseProductService.getProducts({ featured: true });
+
+      // Get WhatsApp number for handoff
+      let whatsappNumber = "";
+      try {
+        const settings = await settingsService.getSettings();
+        whatsappNumber = settings?.whatsappNumber || "";
+      } catch (error) {
+        console.error('Error fetching WhatsApp number:', error);
+      }
+
+      // Get AI response with admin context and WhatsApp number
       const aiResponse = await getMrsLResponse(message, history, { 
         currentProducts: products,
-        isAdmin: isAdmin
+        isAdmin: isAdmin,
+        whatsappNumber: whatsappNumber
       });
       console.log("Mrs.L response:", aiResponse);
 
@@ -525,10 +611,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(aiResponse);
     } catch (error) {
       console.error("Chat error:", (error instanceof Error ? error.message : error));
+      let whatsappFallback = "";
+      try {
+        const { settingsService } = await import('./services/settings');
+        const settings = await settingsService.getSettings();
+        whatsappFallback = settings?.whatsappNumber || "";
+      } catch (e) {
+        console.error('Error fetching WhatsApp fallback:', e);
+      }
       res.status(500).json({ 
         message: "Mrs.L is having trouble right now. Please try again in a moment.",
         suggestions: ["Try again", "Contact WhatsApp support"],
         shouldHandoffToWhatsApp: true,
+        whatsappNumber: whatsappFallback,
       });
     }
   });
@@ -706,6 +801,60 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Admin routes
+  app.get("/api/admin/orders", requireAdmin, async (_req, res) => {
+    try {
+      const { data, error } = await supabase
+        .from('orders')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.error('Admin orders error:', error);
+        return res.status(500).json({ message: 'Failed to fetch orders' });
+      }
+
+      res.json(data || []);
+    } catch (error) {
+      console.error('Admin orders error:', error);
+      res.status(500).json({ message: 'Failed to fetch orders' });
+    }
+  });
+
+  app.put("/api/admin/orders/:id", requireAdmin, async (req, res) => {
+    try {
+      const orderId = parseInt(req.params.id, 10);
+      if (Number.isNaN(orderId)) {
+        return res.status(400).json({ message: "Invalid order ID" });
+      }
+
+      const { status, payment_status, mpesa_receipt_number } = req.body || {};
+      const updates: Record<string, any> = {};
+      if (status) updates.status = status;
+      if (payment_status) updates.payment_status = payment_status;
+      if (mpesa_receipt_number) updates.mpesa_receipt_number = mpesa_receipt_number;
+
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({ message: "No updates provided" });
+      }
+
+      const { data, error } = await supabase
+        .from('orders')
+        .update(updates)
+        .eq('id', orderId)
+        .select()
+        .single();
+
+      if (error) {
+        console.error('Admin order update error:', error);
+        return res.status(500).json({ message: "Failed to update order" });
+      }
+
+      res.json(data);
+    } catch (error) {
+      console.error('Admin order update error:', error);
+      res.status(500).json({ message: "Failed to update order" });
+    }
+  });
   app.get("/api/admin/stats", async (req, res) => {
     try {
       // Mock data for now - replace with actual database queries
@@ -760,7 +909,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         deliveryFee: settingsData.deliveryFee,
         // Assuming socialLinks and whatsappNumber are to be stored as their own keys
         socialLinks: settingsData.socialLinks,
-        whatsappNumber: settingsData.whatsappNumber
+        whatsappNumber: settingsData.whatsappNumber,
+        manualPayment: settingsData.manualPayment,
+        companyInfo: settingsData.companyInfo,
       };
 
       console.log('[API] Mapped settings for saving:', mappedSettings);
@@ -849,24 +1000,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/admin/openai-key", requireAdmin, async (req, res) => {
     try {
       const { settingsService } = await import('./services/settings');
-      const key = await settingsService.getOpenAIKey();
-      res.json({ apiKey: key ? `****${key.slice(-4)}` : "" });
+      const aiSettings = await settingsService.getAISettings();
+      res.json({
+        apiKey: aiSettings.apiKey ? `****${aiSettings.apiKey.slice(-4)}` : "",
+        provider: aiSettings.provider,
+        model: aiSettings.model,
+      });
     } catch (error: any) {
-      res.status(500).json({ message: "Failed to fetch OpenAI key" });
+      res.status(500).json({ message: "Failed to fetch AI key" });
     }
   });
 
   app.post("/api/admin/openai-key", requireAdmin, async (req, res) => {
     try {
-      const { newKey } = req.body;
-      if (!newKey || typeof newKey !== "string") {
-        return res.status(400).json({ message: "API key is required" });
+      const { newKey, provider, model } = req.body;
+      if (newKey && typeof newKey !== "string") {
+        return res.status(400).json({ message: "API key must be a string" });
+      }
+      if (provider && typeof provider !== "string") {
+        return res.status(400).json({ message: "Provider must be a string" });
+      }
+      if (model && typeof model !== "string") {
+        return res.status(400).json({ message: "Model must be a string" });
       }
       const { settingsService } = await import('./services/settings');
-      await settingsService.updateOpenAIKey(newKey);
-      res.json({ message: "OpenAI API key updated successfully" });
+      await settingsService.updateAISettings({
+        apiKey: newKey,
+        provider,
+        model,
+      });
+      res.json({ message: "AI settings updated successfully" });
     } catch (error: any) {
-      res.status(500).json({ message: "Failed to update OpenAI key" });
+      res.status(500).json({ message: "Failed to update AI settings" });
     }
   });
 

@@ -1,16 +1,33 @@
 import { createClient } from '@supabase/supabase-js';
 
-// Supabase configuration
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://dtsfysvxixrhjyaxxede.supabase.co';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR0c2Z5c3Z4aXhyaGp5YXh4ZWRlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTAyNTI0MTMsImV4cCI6MjA2NTgyODQxM30.DXMP_AfAlih_qC6KuNFEpNX8Y-D24T-_RnBL-vV_FSY';
+// Supabase configuration from environment variables
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+// Debug: Log environment check
+console.log('🔧 Supabase Configuration Check:');
+console.log('   URL:', supabaseUrl ? '✅ Set' : '❌ Missing');
+console.log('   Key:', supabaseAnonKey ? '✅ Set' : '❌ Missing');
 
 // Validate environment variables
-if (!supabaseUrl || supabaseUrl === 'YOUR_SUPABASE_URL') {
-  console.error('VITE_SUPABASE_URL is not configured. Please set it in your .env file.');
+if (!supabaseUrl) {
+  console.error('❌ VITE_SUPABASE_URL is missing from .env.local');
+  throw new Error('VITE_SUPABASE_URL is required');
 }
 
-if (!supabaseAnonKey || supabaseAnonKey === 'YOUR_SUPABASE_ANON_KEY') {
-  console.error('VITE_SUPABASE_ANON_KEY is not configured. Please set it in your .env file.');
+if (!supabaseAnonKey) {
+  console.error('❌ VITE_SUPABASE_ANON_KEY is missing from .env.local');
+  throw new Error('VITE_SUPABASE_ANON_KEY is required');
 }
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey); 
+console.log('✅ Supabase client initialized:', supabaseUrl);
+
+// Create Supabase client with optimal settings for frontend
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+    storage: window.localStorage
+  }
+}); 

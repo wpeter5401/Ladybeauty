@@ -4,6 +4,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PhoneInput } from "@/components/ui/phone-input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -13,43 +14,18 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { insertProductSchema, insertBannerSchema, type Product, type Banner, type Order } from "@shared/schema";
+import { type Banner, type Order, type Product } from "@shared/schema";
 import { z } from "zod";
 import { useToast } from "@/hooks/use-toast";
-import { Trash2, Edit, Plus, Upload, FileText } from "lucide-react";
-import { SIZE_OPTIONS, COLOR_OPTIONS, MOOD_OPTIONS } from "@/lib/constants";
+import { Trash2, Edit, Plus, Upload, FileText, Eye, EyeOff } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { CardDescription } from "@/components/ui/card";
 import { supabase } from "@/lib/supabaseClient";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLocation } from "wouter";
+import { ProductsTab } from "@/components/admin/products-tab";
+import { adminSettingsService } from "@/services/admin.service";
 
-// Predefined categories
-const CATEGORIES = [
-  "Bras",
-  "Panties", 
-  "Chemises",
-  "Babydolls",
-  "Corsets",
-  "Robes",
-  "Sets",
-  "Accessories"
-];
-
-const productFormSchema = z.object({
-  name: z.string(),
-  description: z.string(),
-  price: z.number().or(z.string().transform(val => parseInt(val))),
-  salePrice: z.number().optional().or(z.string().optional().transform(val => val ? parseInt(val) : undefined)),
-  images: z.array(z.string()),
-  sizes: z.array(z.string()),
-  colors: z.array(z.string()),
-  moods: z.array(z.string()),
-  category: z.string(),
-  tags: z.array(z.string()),
-  in_stock: z.boolean().optional(),
-  featured: z.boolean().optional(),
-});
 
 const settingsFormSchema = z.object({
   whatsappNumber: z.string().optional(),
@@ -78,7 +54,18 @@ const settingsFormSchema = z.object({
     callbackUrl: z.string().optional(),
     enabled: z.boolean().default(false),
     environment: z.enum(["sandbox", "live"]).default("sandbox"),
-  })
+  }),
+  manualPayment: z.object({
+    enabled: z.boolean().default(true),
+    bankName: z.string().optional(),
+    accountName: z.string().optional(),
+    mpesaAccountName: z.string().optional(),
+    accountNumber: z.string().optional(),
+    mpesaPaybill: z.string().optional(),
+    mpesaTill: z.string().optional(),
+    mpesaPhone: z.string().optional(),
+    bankDetails: z.string().optional(),
+  }).optional(),
 });
 
 const bannerFormSchema = z.object({
@@ -90,8 +77,6 @@ const bannerFormSchema = z.object({
   isActive: z.boolean().optional(),
   order: z.number().optional(),
 });
-
-type ProductWithInStock = Product & { in_stock: boolean };
 
 // Update settingsForm to use correct type
 type SettingsFormType = z.infer<typeof settingsFormSchema>;
@@ -109,21 +94,34 @@ export default function Admin() {
   const { toast } = useToast();
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<ProductWithInStock | null>(null);
   const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
-  const [customCategory, setCustomCategory] = useState("");
-  const [customColor, setCustomColor] = useState("");
-  const [customMood, setCustomMood] = useState("");
-  const [customTag, setCustomTag] = useState("");
-  const [uploadedImages, setUploadedImages] = useState<string[]>([]);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
-  // OpenAI key state
+  useEffect(() => {
+    if (selectedOrder) {
+      setReconStatus((selectedOrder as any).payment_status || "");
+      setReconReceipt((selectedOrder as any).mpesa_receipt_number || "");
+    } else {
+      setReconStatus("");
+      setReconReceipt("");
+    }
+  }, [selectedOrder]);
+  // AI key state
   const [openAIKey, setOpenAIKey] = useState("");
   const [maskedOpenAIKey, setMaskedOpenAIKey] = useState("");
+  const [aiProvider, setAiProvider] = useState("huggingface");
+  const [aiModel, setAiModel] = useState("mistralai/Mistral-7B-Instruct-v0.2");
   const [openAIKeyStatus, setOpenAIKeyStatus] = useState<string | null>(null);
   const [openAIKeyError, setOpenAIKeyError] = useState<string | null>(null);
   const [openAIKeyLoading, setOpenAIKeyLoading] = useState(false);
-  const [, setLocation] = useLocation();
+  const [showOpenAIKey, setShowOpenAIKey] = useState(false);
+  const [bannerCropX, setBannerCropX] = useState(50);
+  const [bannerCropY, setBannerCropY] = useState(50);
+  const [location, setLocation] = useLocation();
+  const [activeTab, setActiveTab] = useState(() => {
+    const [, search = ""] = location.split("?");
+    const params = new URLSearchParams(search);
+    return params.get("tab") || "products";
+  });
 
   // Check authentication and admin status
   useEffect(() => {
@@ -168,34 +166,28 @@ export default function Admin() {
   useEffect(() => {
     async function fetchOpenAIKey() {
       try {
-        const res = await fetch("/api/admin/openai-key", { credentials: "include" });
-        const data = await res.json();
+        const data = await adminSettingsService.fetchAISettings();
         setMaskedOpenAIKey(data.apiKey || "");
+        setAiProvider(data.provider || "huggingface");
+        setAiModel(
+          data.model || (data.provider === "openai" ? "gpt-4o" : "mistralai/Mistral-7B-Instruct-v0.2")
+        );
       } catch (err) {
         setMaskedOpenAIKey("");
+        setAiProvider("huggingface");
+        setAiModel("mistralai/Mistral-7B-Instruct-v0.2");
       }
     }
     fetchOpenAIKey();
   }, []);
 
-  // Product form
-  const productForm = useForm<z.infer<typeof productFormSchema>>({
-    resolver: zodResolver(productFormSchema),
-    defaultValues: {
-      name: "",
-      description: "",
-      price: 0,
-      salePrice: undefined,
-      images: [],
-      sizes: [],
-      colors: [],
-      moods: [],
-      category: "",
-      tags: [],
-      in_stock: true,
-      featured: false,
-    },
-  });
+  // Keep tab state in sync with URL so reloads preserve selection
+  useEffect(() => {
+    const [, search = ""] = location.split("?");
+    const params = new URLSearchParams(search);
+    const tab = params.get("tab") || "products";
+    setActiveTab(tab);
+  }, [location]);
 
   // Settings form
   const settingsForm = useForm<SettingsFormType>({
@@ -227,47 +219,74 @@ export default function Admin() {
         callbackUrl: "",
         enabled: false,
         environment: "sandbox",
+      },
+      manualPayment: {
+        enabled: true,
+        bankName: "",
+        accountName: "",
+        mpesaAccountName: "",
+        accountNumber: "",
+        mpesaPaybill: "",
+        mpesaTill: "",
+        mpesaPhone: "",
+        bankDetails: "",
       }
     },
   });
 
   // Fetch current settings
-  const { data: currentSettings } = useQuery<SettingsFormType>({
+  const { data: currentSettings } = useQuery<any>({
     queryKey: ["/api/admin/settings"],
+    queryFn: () => adminSettingsService.fetchAdminSettings(),
     enabled: isAuthenticated && isAdmin,
   });
 
   // After fetching currentSettings, sync form values
   useEffect(() => {
     if (currentSettings) {
-      // Map backend structure to form structure
+      const storeInfo = (currentSettings as any).store || (currentSettings as any).companyInfo || {};
+      const mpesaSettings = (currentSettings as any).mpesa || storeInfo.mpesa || {};
+      const deliveryFeeSettings = (currentSettings as any).deliveryFee || storeInfo.deliveryFee || {};
+      const manualPaymentSettings = (currentSettings as any).manualPayment || storeInfo.manualPayment || {};
+
       settingsForm.reset({
-        whatsappNumber: currentSettings.whatsappNumber || "",
+        whatsappNumber: (currentSettings as any).whatsappNumber || "",
         socialLinks: {
-          instagram: currentSettings.socialLinks?.instagram || "",
-          facebook: currentSettings.socialLinks?.facebook || "",
-          twitter: currentSettings.socialLinks?.twitter || "",
+          instagram: (currentSettings as any).socialLinks?.instagram || "",
+          facebook: (currentSettings as any).socialLinks?.facebook || "",
+          twitter: (currentSettings as any).socialLinks?.twitter || "",
         },
         companyInfo: {
-          name: currentSettings.store?.name || "Lady Beauty",
-          tagline: currentSettings.store?.tagline || "Unveiling Confidence & Elegance",
-          description: currentSettings.store?.description || "",
-          email: currentSettings.store?.contactEmail || "",
-          phone: currentSettings.store?.contactPhone || "",
-          address: currentSettings.store?.address || "",
+          name: storeInfo.name ?? "Lady Beauty",
+          tagline: storeInfo.tagline ?? "Unveiling Confidence & Elegance",
+          description: storeInfo.description ?? "",
+          email: storeInfo.contactEmail ?? storeInfo.email ?? "",
+          phone: storeInfo.contactPhone ?? storeInfo.phone ?? "",
+          address: storeInfo.address ?? "",
         },
         deliveryFee: {
-          nairobi: currentSettings.deliveryFee?.nairobi ?? 300,
-          other: currentSettings.deliveryFee?.other ?? 450,
+          nairobi: deliveryFeeSettings.nairobi ?? 300,
+          other: deliveryFeeSettings.other ?? 450,
         },
         mpesa: {
-          consumerKey: currentSettings.mpesa?.consumerKey || "",
-          consumerSecret: currentSettings.mpesa?.consumerSecret || "",
-          businessShortCode: currentSettings.mpesa?.businessShortCode || "",
-          passkey: currentSettings.mpesa?.passkey || "",
-          callbackUrl: currentSettings.mpesa?.callbackUrl || "",
-          enabled: currentSettings.mpesa?.enabled ?? false,
-          environment: currentSettings.mpesa?.environment || "sandbox",
+          consumerKey: mpesaSettings.consumerKey ?? "",
+          consumerSecret: mpesaSettings.consumerSecret ?? "",
+          businessShortCode: mpesaSettings.businessShortCode ?? "",
+          passkey: mpesaSettings.passkey ?? "",
+          callbackUrl: mpesaSettings.callbackUrl ?? "",
+          enabled: mpesaSettings.enabled ?? false,
+          environment: mpesaSettings.environment ?? "sandbox",
+        },
+        manualPayment: {
+          enabled: manualPaymentSettings.enabled ?? true,
+          bankName: manualPaymentSettings.bankName ?? "",
+          accountName: manualPaymentSettings.accountName ?? "",
+          mpesaAccountName: manualPaymentSettings.mpesaAccountName ?? manualPaymentSettings.accountName ?? "",
+          accountNumber: manualPaymentSettings.accountNumber ?? "",
+          mpesaPaybill: manualPaymentSettings.mpesaPaybill ?? "",
+          mpesaTill: manualPaymentSettings.mpesaTill ?? "",
+          mpesaPhone: manualPaymentSettings.mpesaPhone ?? "",
+          bankDetails: manualPaymentSettings.bankDetails ?? "",
         }
       });
     }
@@ -307,23 +326,74 @@ export default function Admin() {
     },
   });
 
-  // Queries
-  const { data: products = [], refetch: refetchProducts } = useQuery<ProductWithInStock[]>({
-    queryKey: ["/api/products"],
-    enabled: isAuthenticated && isAdmin,
-  });
-
   const { data: rawBanners = [], refetch: refetchBanners } = useQuery<Banner[]>({
     queryKey: ["/api/banners"],
     enabled: isAuthenticated && isAdmin,
   });
   const banners = rawBanners.map(mapBannerFromApi);
 
+  const { data: productsForLinks = [] } = useQuery<Product[]>({
+    queryKey: ["/api/products", "banner-links"],
+    queryFn: async () => {
+      const response = await fetch("/api/products");
+      if (!response.ok) throw new Error("Failed to fetch products");
+      return response.json();
+    },
+  });
+
   // Add orders query for admin
   const { data: orders = [], refetch: refetchOrders } = useQuery<Order[]>({
     queryKey: ["/api/admin/orders"],
     enabled: isAuthenticated && isAdmin,
+    queryFn: async () => {
+      const response = await apiRequest("GET", "/api/admin/orders", undefined, true);
+      if (!response.ok) throw new Error("Failed to fetch orders");
+      const raw = await response.json();
+      return (raw || []).map((o: any) => ({
+        id: o.id,
+        orderNumber: o.order_number || o.orderNumber,
+        status: o.status || "pending",
+        payment_status: o.payment_status || o.paymentStatus || "pending",
+        mpesa_receipt_number: o.mpesa_receipt_number || o.mpesaReceiptNumber || null,
+        totalAmount: o.totalAmount ?? o.total_amount ?? 0,
+        phone: o.customer_phone || o.guest_phone || o.phone,
+        userId: o.user_id || o.userId,
+        customerName: o.customer_name || o.customerName || o.username || o.user_profiles?.username,
+        customerPhone: o.customer_phone || o.guest_phone || o.phone || o.user_profiles?.phone,
+        customerEmail: o.customer_email || o.customerEmail || o.user_profiles?.email,
+        createdAt: o.createdAt || o.created_at,
+        shippingAddress: o.shipping_address || o.shippingAddress,
+        deliveryAddress: o.delivery_address || o.deliveryAddress,
+        items: o.items,
+        notes: o.notes,
+        payment_method: o.payment_method || o.paymentMethod,
+      }));
+    },
   });
+
+  const newOrdersCount = orders.filter((order: any) => (order.status || "pending") === "pending").length;
+  const uncompletedOrdersCount = orders.filter((order: any) => !["delivered", "cancelled"].includes(order.status || "pending")).length;
+  const [orderStatusFilter, setOrderStatusFilter] = useState("all");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState("all");
+
+  const filteredOrders = orders.filter((order: any) => {
+    const statusMatch = orderStatusFilter === "all" || (order.status || "pending") === orderStatusFilter;
+    const paymentStatus = (order as any).payment_status || (order as any).paymentStatus || "pending";
+    const paymentMatch = paymentStatusFilter === "all" || paymentStatus === paymentStatusFilter;
+    return statusMatch && paymentMatch;
+  });
+
+  const formatAddress = (address: any) => {
+    if (!address) return "—";
+    if (typeof address === "string") return address;
+    if (typeof address !== "object") return String(address);
+    const entries = Object.entries(address).filter(([, value]) => value !== undefined && value !== "");
+    if (!entries.length) return "—";
+    return entries.map(([key, value]) => `${key}: ${value}`).join(" · ");
+  };
+
+  const [reconStatus, setReconStatus] = useState<string>("");
+  const [reconReceipt, setReconReceipt] = useState<string>("");
 
   // Mutations
   const createProductMutation = useMutation({
@@ -333,8 +403,6 @@ export default function Admin() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/products"] });
-      productForm.reset();
-      setUploadedImages([]);
       toast({ title: "Product created successfully" });
     },
     onError: () => {
@@ -342,46 +410,22 @@ export default function Admin() {
     },
   });
 
-  const updateProductMutation = useMutation({
-    mutationFn: async (data: any) => {
-      const response = await apiRequest("PUT", `/api/products/${editingProduct?.id}`, data, true);
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/products"] });
-      setEditingProduct(null);
-      productForm.reset();
-      setUploadedImages([]);
-      toast({ title: "Product updated successfully" });
-    },
-    onError: () => {
-      toast({ title: "Failed to update product", variant: "destructive" });
-    },
-  });
+  const mapBannerFormToApi = (data: any) => {
+    const payload: any = {
+      title: data.title,
+      subtitle: data.subtitle,
+      image_url: data.imageUrl,
+      button_text: data.buttonText,
+      button_link: data.buttonLink,
+      order: data.order,
+    };
 
-  const deleteProductMutation = useMutation({
-    mutationFn: async (productId: number) => {
-      const response = await apiRequest("DELETE", `/api/products/${productId}`, undefined, true);
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/products"] });
-      toast({ title: "Product deleted successfully" });
-    },
-    onError: () => {
-      toast({ title: "Failed to delete product", variant: "destructive" });
-    },
-  });
+    if (typeof data.isActive === "boolean") {
+      payload.is_active = data.isActive;
+    }
 
-  const mapBannerFormToApi = (data: any) => ({
-    title: data.title,
-    subtitle: data.subtitle,
-    image_url: data.imageUrl,
-    button_text: data.buttonText,
-    button_link: data.buttonLink,
-    is_active: data.isActive,
-    order: data.order,
-  });
+    return payload;
+  };
 
   const uploadToCloudinary = async (file: File): Promise<string> => {
     const formData = new FormData();
@@ -477,36 +521,6 @@ export default function Admin() {
     },
   });
 
-  // File upload handler
-  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files) return;
-
-    const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
-    const maxSize = 5 * 1024 * 1024; // 5MB
-
-    const uploadPromises = Array.from(files).map(async (file) => {
-      if (!validTypes.includes(file.type) || file.size > maxSize) {
-        toast({ title: 'Invalid file type or size (max 5MB, JPG/PNG/WEBP)', variant: 'destructive' });
-        return null;
-      }
-
-      try {
-        const url = await uploadToCloudinary(file);
-        return url;
-      } catch (error) {
-        toast({ title: 'Upload failed', description: 'Failed to upload image', variant: 'destructive' });
-        return null;
-      }
-    });
-
-    const urls = await Promise.all(uploadPromises);
-    const validUrls = urls.filter(url => url !== null) as string[];
-    setUploadedImages(prev => [...prev, ...validUrls]);
-    const currentImages = productForm.getValues('images') || [];
-    productForm.setValue('images', [...currentImages, ...validUrls]);
-  };
-
   // CSV import handler
   const handleCsvImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -552,63 +566,6 @@ export default function Admin() {
     toast({ title: `Imported ${products.length} products from CSV` });
   };
 
-  // Handlers
-  const handleCreateProduct = (data: any) => {
-    const processedData = {
-      ...data,
-      price: typeof data.price === 'string' ? parseInt(data.price) : data.price,
-      salePrice: data.salePrice ? (typeof data.salePrice === 'string' ? parseInt(data.salePrice) : data.salePrice) : undefined,
-      images: uploadedImages,
-      sizes: data.sizes || [],
-      colors: data.colors || [],
-      moods: data.moods || [],
-      tags: data.tags || [],
-      in_stock: data.in_stock || false,
-      featured: data.featured || false,
-    };
-    createProductMutation.mutate(processedData);
-  };
-
-  const handleUpdateProduct = (data: any) => {
-    if (!editingProduct) return;
-    const processedData = {
-      ...data,
-      price: typeof data.price === 'string' ? parseInt(data.price) : data.price,
-      salePrice: data.salePrice ? (typeof data.salePrice === 'string' ? parseInt(data.salePrice) : data.salePrice) : undefined,
-      images: uploadedImages,
-      sizes: data.sizes || [],
-      colors: data.colors || [],
-      moods: data.moods || [],
-      tags: data.tags || [],
-      in_stock: data.in_stock || false,
-      featured: data.featured || false,
-    };
-    updateProductMutation.mutate(processedData);
-  };
-
-  const scrollToTop = () => window.scrollTo({ top: 0, behavior: 'smooth' });
-  const handleEditProduct = (product: Product) => {
-    // Always map to ProductWithInStock
-    const productWithInStock = { ...product, in_stock: (product as any).in_stock ?? (product as any).inStock ?? false };
-    setEditingProduct(productWithInStock);
-    setUploadedImages(productWithInStock.images as string[] || []);
-    productForm.reset({
-      name: productWithInStock.name,
-      description: productWithInStock.description,
-      price: productWithInStock.price,
-      salePrice: productWithInStock.salePrice ?? undefined,
-      images: (productWithInStock.images as string[]) || [],
-      sizes: (productWithInStock.sizes as string[]) || [],
-      colors: (productWithInStock.colors as string[]) || [],
-      moods: (productWithInStock.moods as string[]) || [],
-      category: productWithInStock.category,
-      tags: (productWithInStock.tags as string[]) || [],
-      in_stock: productWithInStock.in_stock,
-      featured: productWithInStock.featured ?? undefined,
-    });
-    scrollToTop();
-  };
-
   const handleCreateBanner = (data: any) => {
     createBannerMutation.mutate(data);
   };
@@ -629,12 +586,11 @@ export default function Admin() {
       isActive: banner.is_active ?? undefined,
       order: banner.order ?? undefined,
     });
-    scrollToTop();
   };
 
   const handleUpdateOrderStatus = async (orderId: number, status: string) => {
     try {
-      const response = await apiRequest("PUT", `/api/admin/orders/${orderId}/status`, { status }, true);
+      const response = await apiRequest("PUT", `/api/admin/orders/${orderId}`, { status }, true);
       if (response.ok) {
         refetchOrders();
         toast({ title: "Order status updated successfully" });
@@ -647,67 +603,62 @@ export default function Admin() {
     }
   };
 
+  const handleReconcilePayment = async (orderId: number) => {
+    try {
+      const payload: any = {};
+      if (reconStatus) payload.payment_status = reconStatus;
+      if (reconReceipt) payload.mpesa_receipt_number = reconReceipt;
+
+      const response = await apiRequest("PUT", `/api/admin/orders/${orderId}`, payload, true);
+      if (response.ok) {
+        refetchOrders();
+        toast({ title: "Payment updated" });
+      } else {
+        toast({ title: "Failed to update payment", variant: "destructive" });
+      }
+    } catch (error) {
+      console.error('Failed to reconcile payment:', error);
+      toast({ title: "Failed to update payment", variant: "destructive" });
+    }
+  };
+
   const handleOpenAIKeyUpdate = async () => {
     setOpenAIKeyStatus(null);
     setOpenAIKeyError(null);
     setOpenAIKeyLoading(true);
 
     try {
-      const res = await fetch("/api/admin/openai-key", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ newKey: openAIKey })
+      await adminSettingsService.updateAISettings({
+        newKey: openAIKey || undefined,
+        provider: aiProvider,
+        model: aiModel,
       });
 
-      const data = await res.json();
-
-      if (res.status === 401 || res.status === 403) {
-        setOpenAIKeyError("Session expired, please log in again.");
-        toast({
-          title: "Session expired",
-          description: "Please log in again to update the OpenAI API key.",
-          variant: "destructive",
-          action: (
-            <Button onClick={() => window.location.href = '/admin'}>Log In</Button>
-          )
-        });
-        setOpenAIKeyLoading(false);
-        return;
-      }
-
-      if (!res.ok) {
-        setOpenAIKeyError(data.message || "Failed to update key");
-        toast({
-          title: "Failed to update OpenAI key",
-          description: data.message || "Unknown error",
-          variant: "destructive"
-        });
-        setOpenAIKeyLoading(false);
-        return;
-      }
-
       // Success
-      setOpenAIKeyStatus("OpenAI API key updated successfully.");
+      setOpenAIKeyStatus("AI settings updated successfully.");
       toast({
-        title: "OpenAI API key updated",
-        description: "The new key is now active.",
+        title: "AI settings updated",
+        description: `Provider: ${aiProvider}, Model: ${aiModel.substring(0, 40)}...`,
         variant: "default"
       });
       setOpenAIKey("");
-      // Re-fetch the masked key to confirm update
+      
+      // Re-fetch the settings to confirm update
       try {
-        const res2 = await fetch("/api/admin/openai-key", { credentials: "include" });
-        const data2 = await res2.json();
-        setMaskedOpenAIKey(data2.apiKey || "");
+        const data = await adminSettingsService.fetchAISettings();
+        setMaskedOpenAIKey(data.apiKey || "");
+        setAiProvider(data.provider || "huggingface");
+        setAiModel(
+          data.model || (data.provider === "openai" ? "gpt-4o" : "mistralai/Mistral-7B-Instruct-v0.2")
+        );
       } catch {
         // fallback: mask locally
         setMaskedOpenAIKey(`****${openAIKey.slice(-4)}`);
       }
     } catch (err: any) {
-      setOpenAIKeyError(err.message || "Failed to update key");
+      setOpenAIKeyError(err.message || "Failed to update settings");
       toast({
-        title: "Failed to update OpenAI key",
+        title: "Failed to update AI settings",
         description: err.message || "Unknown error",
         variant: "destructive"
       });
@@ -729,9 +680,6 @@ export default function Admin() {
     }
   };
 
-  // Map products to ensure in_stock is present for type safety
-  const productsWithInStock = products.map((p: any) => ({ ...p, in_stock: p.in_stock ?? p.inStock ?? false }));
-
   if (!isAuthenticated || !isAdmin) {
     return (
       <div className="container mx-auto p-4">
@@ -749,423 +697,48 @@ export default function Admin() {
         <h1 className="text-3xl font-bold">Admin Dashboard</h1>
         <p className="text-muted-foreground">Manage your products, banners, and store settings</p>
         </div>
-        <Button variant="outline" onClick={handleLogout} className="ml-4">Logout</Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setLocation('/')} className="ml-4">
+            Back to Store
+          </Button>
+          <Button variant="outline" onClick={handleLogout} className="ml-2">
+            Logout
+          </Button>
+        </div>
       </div>
 
-      <Tabs defaultValue="products" className="space-y-4">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => {
+          setActiveTab(value);
+          setLocation(`/admin?tab=${value}`);
+        }}
+        className="space-y-4"
+      >
           <TabsList>
             <TabsTrigger value="products">Products</TabsTrigger>
             <TabsTrigger value="banners">Banners</TabsTrigger>
             <TabsTrigger value="settings">Settings</TabsTrigger>
-            <TabsTrigger value="orders">Orders</TabsTrigger>
+            <TabsTrigger value="orders" className="flex items-center gap-2">
+              Orders
+              <Badge variant="secondary" className="h-5 px-2 text-[10px]">New {newOrdersCount}</Badge>
+              <Badge variant="outline" className="h-5 px-2 text-[10px]">Active {uncompletedOrdersCount}</Badge>
+            </TabsTrigger>
           </TabsList>
 
-        <TabsContent value="products" className="space-y-4">
-            <Card className="p-6 gap-6 rounded-xl shadow-lg">
-              <CardHeader className="mb-2 text-lg font-bold">
-              <CardTitle>{editingProduct ? "Edit Product" : "Add New Product"}</CardTitle>
-              <CardDescription>
-                Create or edit products with images, sizes, colors, and moods
-              </CardDescription>
-              </CardHeader>
-              <CardContent className="gap-4 p-4">
-                <Form {...productForm}>
-                <form onSubmit={productForm.handleSubmit(editingProduct ? handleUpdateProduct : handleCreateProduct)} className="space-y-4">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <FormField
-                        control={productForm.control}
-                        name="name"
-                        render={({ field }) => (
-                          <FormItem>
-                          <FormLabel>Product Name</FormLabel>
-                            <FormControl>
-                              <Input {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-
-                      <FormField
-                        control={productForm.control}
-                        name="category"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>Category</FormLabel>
-                            <Select onValueChange={field.onChange} value={field.value}>
-                              <FormControl>
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Select category" />
-                                </SelectTrigger>
-                              </FormControl>
-                              <SelectContent>
-                                {CATEGORIES.map(category => (
-                                <SelectItem key={category} value={category}>
-                                    {category}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                  </div>
-
-                      <FormField
-                        control={productForm.control}
-                    name="description"
-                        render={({ field }) => (
-                          <FormItem>
-                        <FormLabel>Description</FormLabel>
-                            <FormControl>
-                          <Textarea {...field} rows={3} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <FormField
-                        control={productForm.control}
-                      name="price"
-                        render={({ field }) => (
-                          <FormItem>
-                          <FormLabel>Price (KSh)</FormLabel>
-                            <FormControl>
-                            <Input 
-                              type="number" 
-                              {...field} 
-                              onChange={(e) => field.onChange(e.target.value)}
-                            />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-
-                    <FormField
-                      control={productForm.control}
-                      name="salePrice"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Sale Price (KSh) - Optional</FormLabel>
-                          <FormControl>
-                        <Input
-                              type="number" 
-                              {...field} 
-                              onChange={(e) => field.onChange(e.target.value)}
-                            />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </div>
-
-                    {/* Sizes */}
-                    <FormField
-                      control={productForm.control}
-                      name="sizes"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Sizes</FormLabel>
-                          <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
-                            {SIZE_OPTIONS.map(size => (
-                              <div key={size} className="flex items-center space-x-2">
-                                <Checkbox
-                                  id={`size-${size}`}
-                                  checked={field.value?.includes(size)}
-                                  onCheckedChange={(checked) => {
-                                    const current = field.value || [];
-                                    if (checked) {
-                                      field.onChange([...current, size]);
-                                    } else {
-                                      field.onChange(current.filter(s => s !== size));
-                                    }
-                                  }}
-                                />
-                                <Label htmlFor={`size-${size}`} className="text-sm">{size}</Label>
-                              </div>
-                            ))}
-                          </div>
-                          <div className="flex gap-2 mt-2">
-                            <Input
-                              placeholder="Add custom size"
-                              value={customCategory}
-                              onChange={(e) => setCustomCategory(e.target.value)}
-                            />
-                            <Button
-                              type="button"
-                              onClick={() => {
-                                if (customCategory) {
-                                  const current = field.value || [];
-                                  field.onChange([...current, customCategory]);
-                                  setCustomCategory("");
-                                }
-                              }}
-                            >
-                              Add
-                            </Button>
-                          </div>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    {/* Colors */}
-                    <FormField
-                      control={productForm.control}
-                      name="colors"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Colors</FormLabel>
-                          <div className="grid grid-cols-3 md:grid-cols-4 gap-2">
-                            {COLOR_OPTIONS.map(color => (
-                              <div key={color.value} className="flex items-center space-x-2">
-                                <Checkbox
-                                  id={`color-${color.value}`}
-                                  checked={field.value?.includes(color.value)}
-                                  onCheckedChange={(checked) => {
-                                    const current = field.value || [];
-                                    if (checked) {
-                                      field.onChange([...current, color.value]);
-                                    } else {
-                                      field.onChange(current.filter(c => c !== color.value));
-                                    }
-                                  }}
-                                />
-                                <Label htmlFor={`color-${color.value}`} className="text-sm flex items-center gap-2">
-                                  <span className="w-4 h-4 rounded-full" style={{ backgroundColor: color.hex }}></span>
-                                  {color.name}
-                                </Label>
-                              </div>
-                            ))}
-                          </div>
-                          <div className="flex gap-2 mt-2">
-                            <Input
-                              placeholder="Add custom color"
-                              value={customColor}
-                              onChange={(e) => setCustomColor(e.target.value)}
-                            />
-                            <Button
-                              type="button"
-                              onClick={() => {
-                                if (customColor) {
-                                  const current = field.value || [];
-                                  field.onChange([...current, customColor]);
-                                  setCustomColor("");
-                                }
-                              }}
-                            >
-                              Add
-                            </Button>
-                          </div>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    {/* Moods */}
-                    <FormField
-                      control={productForm.control}
-                      name="moods"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Moods</FormLabel>
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                            {MOOD_OPTIONS.map(mood => (
-                              <div key={mood.value} className="flex items-center space-x-2">
-                                <Checkbox
-                                  id={`mood-${mood.value}`}
-                                  checked={field.value?.includes(mood.value)}
-                                  onCheckedChange={(checked) => {
-                                    const current = field.value || [];
-                                    if (checked) {
-                                      field.onChange([...current, mood.value]);
-                                    } else {
-                                      field.onChange(current.filter(m => m !== mood.value));
-                                    }
-                                  }}
-                                />
-                                <Label htmlFor={`mood-${mood.value}`} className="text-sm">
-                                  {mood.emoji} {mood.label}
-                                </Label>
-                              </div>
-                            ))}
-                          </div>
-                          <div className="flex gap-2 mt-2">
-                            <Input
-                              placeholder="Add custom mood"
-                              value={customMood}
-                              onChange={(e) => setCustomMood(e.target.value)}
-                            />
-                            <Button
-                              type="button"
-                              onClick={() => {
-                                if (customMood) {
-                                  const current = field.value || [];
-                                  field.onChange([...current, customMood]);
-                                  setCustomMood("");
-                                }
-                              }}
-                            >
-                              Add
-                            </Button>
-                          </div>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    {/* Tags */}
-                    <FormField
-                      control={productForm.control}
-                      name="tags"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Tags</FormLabel>
-                          <div className="flex gap-2">
-                            <Input
-                              placeholder="Add tags"
-                              value={customTag}
-                              onChange={(e) => setCustomTag(e.target.value)}
-                              onKeyPress={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  if (customTag) {
-                                    const current = field.value || [];
-                                    field.onChange([...current, customTag]);
-                                    setCustomTag("");
-                                  }
-                                }
-                              }}
-                            />
-                            <Button
-                              type="button"
-                              onClick={() => {
-                                if (customTag) {
-                                  const current = field.value || [];
-                                  field.onChange([...current, customTag]);
-                                  setCustomTag("");
-                                }
-                              }}
-                            >
-                              Add Tag
-                            </Button>
-                          </div>
-                          <div className="flex flex-wrap gap-2 mt-2">
-                            {field.value?.map((tag, index) => (
-                              <Badge key={index} variant="secondary" className="cursor-pointer" onClick={() => {
-                                const current = field.value || [];
-                                field.onChange(current.filter((_, i) => i !== index));
-                              }}>
-                                {tag} ×
-                              </Badge>
-                            ))}
-                          </div>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                  <div>
-                    <Label>Product Images</Label>
-                    <div className="mt-2">
-                      <Input
-                        type="file"
-                        multiple
-                        accept="image/*"
-                        onChange={handleImageUpload}
-                        className="mb-2"
-                      />
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                        {uploadedImages.map((url, index) => (
-                          <div key={index} className="relative">
-                            <img src={url} alt={`Product ${index + 1}`} className="w-full h-24 object-cover rounded" />
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="destructive"
-                              className="absolute top-1 right-1"
-                              onClick={() => setUploadedImages(prev => prev.filter((_, i) => i !== index))}
-                            >
-                              ×
-                            </Button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                    <div className="flex items-center space-x-4">
-                      <FormField
-                        control={productForm.control}
-                        name="in_stock"
-                        render={({ field }) => (
-                          <FormItem className="flex items-center space-x-2">
-                            <FormControl>
-                              <Checkbox
-                                checked={!!field.value}
-                                onCheckedChange={(checked) => field.onChange(!!checked)}
-                              />
-                            </FormControl>
-                            <FormLabel>In Stock</FormLabel>
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={productForm.control}
-                        name="featured"
-                        render={({ field }) => (
-                          <FormItem className="flex items-center space-x-2">
-                            <FormControl>
-                              <Checkbox checked={field.value} onCheckedChange={field.onChange} />
-                            </FormControl>
-                            <FormLabel>Featured</FormLabel>
-                          </FormItem>
-                        )}
-                      />
-                    </div>
-
-                    <div className="flex gap-4">
-                      <Button 
-                        type="submit" 
-                        className="btn-secondary"
-                        disabled={createProductMutation.isPending || updateProductMutation.isPending}
-                      >
-                        {editingProduct ? "Update Product" : "Create Product"}
-                      </Button>
-                      {editingProduct && (
-                        <Button 
-                          type="button" 
-                          variant="outline"
-                          onClick={() => {
-                            setEditingProduct(null);
-                            productForm.reset();
-                            setUploadedImages([]);
-                          }}
-                        >
-                          Cancel
-                        </Button>
-                      )}
-                    </div>
-                  </form>
-                </Form>
-              </CardContent>
-            </Card>
+        <TabsContent value="products" className="space-y-6">
+          <ProductsTab />
 
           {/* CSV Import */}
-            <Card className="p-6 gap-6 rounded-xl shadow-lg">
-              <CardHeader className="mb-2 text-lg font-bold">
+          <Card className="p-6 gap-6 rounded-xl shadow-sm border">
+            <CardHeader className="mb-2 text-lg font-bold">
               <CardTitle>Bulk Import Products</CardTitle>
               <CardDescription>
                 Import multiple products from a CSV file
               </CardDescription>
-              </CardHeader>
-              <CardContent className="gap-4 p-4">
-              <div className="flex items-center gap-4">
+            </CardHeader>
+            <CardContent className="gap-4 p-4">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                 <Input
                   type="file"
                   accept=".csv"
@@ -1179,56 +752,68 @@ export default function Admin() {
               </div>
             </CardContent>
           </Card>
+        </TabsContent>
 
-          <Card className="p-6 gap-6 rounded-xl shadow-lg">
+        <TabsContent value="banners" className="space-y-6">
+          <div className="flex flex-col gap-2">
+            <h3 className="text-xl font-semibold">Banners</h3>
+            <p className="text-sm text-muted-foreground">Create and manage hero banners for the homepage.</p>
+          </div>
+
+          <Card className="p-6 gap-6 rounded-xl shadow-sm border">
             <CardHeader className="mb-2 text-lg font-bold">
-              <CardTitle>All Products ({products.length})</CardTitle>
+              <CardTitle>All Banners</CardTitle>
             </CardHeader>
             <CardContent className="gap-4 p-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {productsWithInStock.map((product: ProductWithInStock) => (
-                  <div key={product.id} className="border rounded-lg p-4">
-                    <div className="flex justify-between items-start mb-2">
-                        <h3 className="font-semibold">{product.name}</h3>
-                      <div className="flex gap-1">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleEditProduct(product)}
-                        >
-                          <Edit className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => deleteProductMutation.mutate(product.id)}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {banners.map((banner: Banner) => (
+                  <div key={banner.id} className="border rounded-xl overflow-hidden bg-background">
+                    <div
+                      className="h-32 bg-cover bg-center"
+                      style={{ backgroundImage: `url(${(banner as any).imageUrl || banner.image_url || ""})` }}
+                    />
+                    <div className="p-4 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="font-semibold text-sm truncate">{banner.title}</h3>
+                          <p className="text-xs text-muted-foreground truncate">{banner.subtitle}</p>
+                        </div>
+                        <div className="flex gap-1">
+                          <Button size="sm" variant="outline" onClick={() => handleEditBanner(banner)}>
+                            <Edit className="w-4 h-4" />
+                          </Button>
+                          <Button size="sm" variant="destructive" onClick={() => deleteBannerMutation.mutate(banner.id)}>
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        </div>
                       </div>
-                    </div>
-                    <p className="text-sm text-muted-foreground mb-2">{product.description}</p>
-                    <div className="flex justify-between items-center">
-                      <span className="font-semibold">KSh {product.price}</span>
-                      <Badge variant={product.in_stock ? "default" : "secondary"}>
-                        {product.in_stock ? "In Stock" : "Out of Stock"}
-                      </Badge>
+                      <div className="flex items-center justify-between">
+                        <Badge variant={banner.is_active ? "default" : "secondary"}>
+                          {banner.is_active ? "Active" : "Inactive"}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground">Order {banner.order}</span>
                       </div>
+                      {banner.button_link && (
+                        <p className="text-xs text-muted-foreground">
+                          Link: {banner.button_link}
+                        </p>
+                      )}
                     </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
 
-        <TabsContent value="banners" className="space-y-4">
-            <Card className="p-6 gap-6 rounded-xl shadow-lg">
+          <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
+            <Card className="p-6 gap-6 rounded-xl shadow-sm border">
               <CardHeader className="mb-2 text-lg font-bold">
-              <CardTitle>{editingBanner ? "Edit Banner" : "Add New Banner"}</CardTitle>
+                <CardTitle>{editingBanner ? "Edit Banner" : "Add New Banner"}</CardTitle>
+                <CardDescription>Set titles, call-to-actions, and visuals.</CardDescription>
               </CardHeader>
               <CardContent className="gap-4 p-4">
                 <Form {...bannerForm}>
-                <form onSubmit={bannerForm.handleSubmit(editingBanner ? handleUpdateBanner : handleCreateBanner)} className="space-y-4">
+                  <form onSubmit={bannerForm.handleSubmit(editingBanner ? handleUpdateBanner : handleCreateBanner)} className="space-y-5">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <FormField
                         control={bannerForm.control}
@@ -1257,38 +842,37 @@ export default function Admin() {
                           </FormItem>
                         )}
                       />
-                  </div>
+                    </div>
 
-                  <FormField
-                    control={bannerForm.control}
-                    name="imageUrl"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Banner Image</FormLabel>
-                        <FormControl>
-                          <>
-                            {field.value && (
-                              <img src={field.value} alt="Banner Preview" className="w-full max-w-xs mb-2 rounded-lg shadow transition-all duration-500 ease-in-out" />
-                            )}
-                            <Input
-                              type="file"
-                              accept="image/*"
-                              onChange={async (e) => {
-                                const file = e.target.files?.[0];
-                                if (!file) return;
-                                // Use the same uploadToCloudinary logic as products
-                                const url = await uploadToCloudinary(file);
-                                field.onChange(url);
-                              }}
-                            />
-                          </>
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                    <FormField
+                      control={bannerForm.control}
+                      name="imageUrl"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Banner Image</FormLabel>
+                          <FormControl>
+                            <>
+                              {field.value && (
+                                <img src={field.value} alt="Banner Preview" className="w-full max-w-md mb-3 rounded-xl shadow-sm" />
+                              )}
+                              <Input
+                                type="file"
+                                accept="image/*"
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  const url = await uploadToCloudinary(file);
+                                  field.onChange(url);
+                                }}
+                              />
+                            </>
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <FormField
                         control={bannerForm.control}
                         name="buttonText"
@@ -1308,55 +892,70 @@ export default function Admin() {
                         name="buttonLink"
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel>Button Link</FormLabel>
+                            <FormLabel>Button Link (Product)</FormLabel>
                             <FormControl>
-                              <Input {...field} />
+                              <Select
+                                value={field.value ?? "none"}
+                                onValueChange={(value) =>
+                                  field.onChange(value === "none" ? undefined : value)
+                                }
+                              >
+                                <SelectTrigger>
+                                  <SelectValue placeholder="Select product" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="none">No link</SelectItem>
+                                  <SelectItem value="#products">All products</SelectItem>
+                                  {productsForLinks.map((product) => (
+                                    <SelectItem key={product.id} value={`product:${product.id}`}>
+                                      {product.name}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
                             </FormControl>
                             <FormMessage />
                           </FormItem>
                         )}
                       />
-                  </div>
+                    </div>
 
-                  <div className="flex items-center space-x-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                       <FormField
                         control={bannerForm.control}
-                      name="isActive"
+                        name="isActive"
                         render={({ field }) => (
-                        <FormItem className="flex items-center space-x-2">
+                          <FormItem className="flex items-center space-x-2">
                             <FormControl>
-                            <Switch checked={field.value} onCheckedChange={field.onChange} />
+                              <Switch checked={field.value} onCheckedChange={field.onChange} />
                             </FormControl>
-                          <FormLabel>Active</FormLabel>
+                            <FormLabel>Active</FormLabel>
                           </FormItem>
                         )}
                       />
 
-                    <FormField
-                      control={bannerForm.control}
-                      name="order"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Order</FormLabel>
-                          <FormControl>
-                            <Input type="number" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
+                      <FormField
+                        control={bannerForm.control}
+                        name="order"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Order</FormLabel>
+                            <FormControl>
+                              <Input type="number" {...field} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
 
-                    <div className="flex gap-4">
-                      <Button 
-                        type="submit" 
-                        disabled={createBannerMutation.isPending || updateBannerMutation.isPending}
-                      >
+                    <div className="flex flex-wrap gap-3">
+                      <Button type="submit" disabled={createBannerMutation.isPending || updateBannerMutation.isPending}>
                         {editingBanner ? "Update Banner" : "Create Banner"}
                       </Button>
                       {editingBanner && (
-                        <Button 
-                          type="button" 
+                        <Button
+                          type="button"
                           variant="outline"
                           onClick={() => {
                             setEditingBanner(null);
@@ -1372,46 +971,81 @@ export default function Admin() {
               </CardContent>
             </Card>
 
-            <Card className="p-6 gap-6 rounded-xl shadow-lg">
+            <Card className="p-6 rounded-xl shadow-sm border">
               <CardHeader className="mb-2 text-lg font-bold">
-              <CardTitle>All Banners</CardTitle>
+                <CardTitle>Preview</CardTitle>
+                <CardDescription>Matches the homepage hero layout.</CardDescription>
               </CardHeader>
-              <CardContent className="gap-4 p-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {banners.map((banner: Banner) => (
-                  <div key={banner.id} className="border rounded-lg p-4">
-                    <div className="flex justify-between items-start mb-2">
-                        <h3 className="font-semibold text-primary" style={{ color: 'var(--primary)' }}>{banner.title}</h3>
-                      <div className="flex gap-1">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleEditBanner(banner)}
-                        >
-                          <Edit className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => deleteBannerMutation.mutate(banner.id)}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
+              <CardContent className="space-y-4">
+                {(bannerForm.watch("imageUrl") || editingBanner?.image_url) ? (
+                  <div className="rounded-xl overflow-hidden border">
+                    <div
+                      className="relative h-56 sm:h-64 bg-cover bg-center"
+                      style={{
+                        backgroundImage: `url(${bannerForm.watch("imageUrl") || editingBanner?.image_url})`,
+                        backgroundPosition: `${bannerCropX}% ${bannerCropY}%`
+                      }}
+                    >
+                      <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/30 to-black/80" />
+                      <div className="relative h-full flex flex-col items-center justify-center text-center px-6">
+                        <h4 className="text-white text-2xl font-semibold drop-shadow-lg">
+                          {bannerForm.watch("title") || editingBanner?.title || "Banner title"}
+                        </h4>
+                        <p className="text-white/90 text-sm mt-2 max-w-md drop-shadow">
+                          {bannerForm.watch("subtitle") || editingBanner?.subtitle || "Short supporting text"}
+                        </p>
+                        {bannerForm.watch("buttonText") && (
+                          <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-white/90 px-4 py-2 text-xs font-semibold text-black">
+                            {bannerForm.watch("buttonText")}
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <p className="text-sm text-muted-foreground mb-2">{banner.subtitle}</p>
-                    <div className="flex justify-between items-center">
-                      <Badge variant={banner.is_active ? "default" : "secondary"}>
-                        {banner.is_active ? "Active" : "Inactive"}
-                      </Badge>
-                      <span className="text-sm">Order: {banner.order}</span>
+                    <div className="p-4 space-y-3">
+                      <div className="space-y-2">
+                        <div>
+                          <label className="text-xs text-muted-foreground">Horizontal crop</label>
+                          <Input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={bannerCropX}
+                            onChange={(e) => setBannerCropX(Number(e.target.value))}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs text-muted-foreground">Vertical crop</label>
+                          <Input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={bannerCropY}
+                            onChange={(e) => setBannerCropY(Number(e.target.value))}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 pt-1">
+                        <Badge variant={bannerForm.watch("isActive") ? "default" : "secondary"}>
+                          {bannerForm.watch("isActive") ? "Active" : "Inactive"}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground">Order {bannerForm.watch("order") || 0}</span>
+                        {bannerForm.watch("buttonLink") && (
+                          <span className="text-xs text-muted-foreground">
+                            Link: {bannerForm.watch("buttonLink")}
+                          </span>
+                        )}
                       </div>
                     </div>
-                  ))}
-                </div>
+                  </div>
+                ) : (
+                  <div className="border border-dashed rounded-xl p-6 text-sm text-muted-foreground">
+                    Select an image to preview the banner.
+                  </div>
+                )}
               </CardContent>
             </Card>
-          </TabsContent>
+          </div>
+        </TabsContent>
 
         <TabsContent value="settings" className="space-y-4">
             <Card className="p-6 gap-6 rounded-xl shadow-lg">
@@ -1433,7 +1067,12 @@ export default function Admin() {
                       <FormItem>
                         <FormLabel>WhatsApp Number</FormLabel>
                         <FormControl>
-                          <Input {...field} placeholder="+2547XXXXXXXX" />
+                          <PhoneInput
+                            value={field.value || ""}
+                            onChange={field.onChange}
+                            id="admin-whatsapp"
+                            label=""
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -1550,7 +1189,12 @@ export default function Admin() {
                         <FormItem>
                           <FormLabel>Phone</FormLabel>
                           <FormControl>
-                            <Input {...field} />
+                            <PhoneInput
+                              value={field.value || ""}
+                              onChange={field.onChange}
+                              id="admin-company-phone"
+                              label=""
+                            />
                           </FormControl>
                           <FormMessage />
                         </FormItem>
@@ -1712,26 +1356,267 @@ export default function Admin() {
 
                   <Card className="mt-6">
                     <CardHeader className="mb-2 text-lg font-bold">
-                      <CardTitle>OpenAI API Key</CardTitle>
+                      <CardTitle>Manual Payment Settings</CardTitle>
+                      <CardDescription>Configure payment information for manual/offline payments</CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-4">
-                      <div className="mb-2">Current Key: <span className="font-mono">{maskedOpenAIKey || "Not set"}</span></div>
-                      <div className="flex flex-col gap-2">
-                        <input
-                          type="text"
-                          placeholder="Enter new OpenAI API key"
-                          value={openAIKey}
-                          onChange={e => setOpenAIKey(e.target.value)}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-secondary font-mono"
+                      <FormField
+                        control={settingsForm.control}
+                        name="manualPayment.enabled"
+                        render={({ field }) => (
+                          <FormItem className="flex items-center space-x-2">
+                            <FormControl>
+                              <Switch checked={field.value} onCheckedChange={field.onChange} />
+                            </FormControl>
+                            <FormLabel>Enable Manual Payment Option</FormLabel>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <div className="border-t pt-4 space-y-4">
+                        <h4 className="font-semibold text-sm">M-Pesa Manual Payment Details</h4>
+                        
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <FormField
+                            control={settingsForm.control}
+                            name="manualPayment.mpesaPaybill"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>M-Pesa Paybill Number</FormLabel>
+                                <FormControl>
+                                  <Input {...field} placeholder="e.g., 522533" />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+
+                          <FormField
+                            control={settingsForm.control}
+                            name="manualPayment.mpesaTill"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>M-Pesa Till Number (Optional)</FormLabel>
+                                <FormControl>
+                                  <Input {...field} placeholder="e.g., 5225330" />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+
+                          <FormField
+                            control={settingsForm.control}
+                            name="manualPayment.mpesaPhone"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>M-Pesa Registered Phone</FormLabel>
+                                <FormControl>
+                                  <PhoneInput
+                                    value={field.value || ""}
+                                    onChange={field.onChange}
+                                    id="admin-mpesa-phone"
+                                    label=""
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+
+                          <FormField
+                            control={settingsForm.control}
+                            name="manualPayment.mpesaAccountName"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>M-Pesa Account Name</FormLabel>
+                                <FormControl>
+                                  <Input {...field} placeholder="e.g., Lady Beauty" />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="border-t pt-4 space-y-4">
+                        <h4 className="font-semibold text-sm">Bank Transfer Details</h4>
+                        
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <FormField
+                            control={settingsForm.control}
+                            name="manualPayment.bankName"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Bank Name</FormLabel>
+                                <FormControl>
+                                  <Input {...field} placeholder="e.g., Equity Bank" />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+
+                          <FormField
+                            control={settingsForm.control}
+                            name="manualPayment.accountName"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Account Name</FormLabel>
+                                <FormControl>
+                                  <Input {...field} placeholder="e.g., Lady Beauty Ltd" />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+
+                          <FormField
+                            control={settingsForm.control}
+                            name="manualPayment.accountNumber"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>Account Number</FormLabel>
+                                <FormControl>
+                                  <Input {...field} placeholder="e.g., 0123456789" />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+
+                        <FormField
+                          control={settingsForm.control}
+                          name="manualPayment.bankDetails"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>Additional Bank Details</FormLabel>
+                              <FormControl>
+                                <Textarea {...field} rows={3} placeholder="e.g., Branch code, Swift code, etc." />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
                         />
-                        <Button onClick={handleOpenAIKeyUpdate} className="w-fit" disabled={openAIKeyLoading || !openAIKey}>
-                          {openAIKeyLoading ? "Updating..." : "Update Key"}
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  <Card className="mt-6">
+                    <CardHeader className="mb-2 text-lg font-bold">
+                      <CardTitle>AI Configuration</CardTitle>
+                      <CardDescription>Configure your AI provider and model for Mrs.L</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-6">
+                      {/* Current Settings Display */}
+                      <div className="bg-muted p-4 rounded-lg space-y-3">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div>
+                            <p className="text-xs font-semibold text-muted-foreground uppercase">Current Provider</p>
+                            <p className="text-lg font-mono font-bold mt-1">{aiProvider === "openai" ? "OpenAI" : "Hugging Face"}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs font-semibold text-muted-foreground uppercase">API Key Status</p>
+                            <p className="text-lg font-mono font-bold mt-1">{maskedOpenAIKey || "Not set"}</p>
+                          </div>
+                          <div className="md:col-span-2">
+                            <p className="text-xs font-semibold text-muted-foreground uppercase">Current Model</p>
+                            <p className="text-sm font-mono mt-1 break-all">{aiModel}</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Configuration Form */}
+                      <div className="space-y-4 border-t pt-4">
+                        <div>
+                          <label className="text-sm font-medium">AI Provider</label>
+                          <select
+                            value={aiProvider}
+                            onChange={e => setAiProvider(e.target.value)}
+                            className="w-full mt-2 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-secondary"
+                          >
+                            <option value="huggingface">🤗 Hugging Face</option>
+                            <option value="openai">🚀 OpenAI</option>
+                          </select>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            {aiProvider === "openai"
+                              ? "Uses OpenAI models (GPT-4, GPT-3.5, etc)"
+                              : "Uses Hugging Face models (Mistral, LLama, etc)"}
+                          </p>
+                        </div>
+
+                        <div>
+                          <label className="text-sm font-medium">Model Name</label>
+                          <input
+                            type="text"
+                            value={aiModel}
+                            onChange={e => setAiModel(e.target.value)}
+                            placeholder={aiProvider === "openai" ? "e.g., gpt-4o" : "e.g., mistralai/Mistral-7B-Instruct-v0.2"}
+                            className="w-full mt-2 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-secondary font-mono text-sm"
+                          />
+                          <p className="text-xs text-muted-foreground mt-1">
+                            {aiProvider === "openai"
+                              ? "Visit https://platform.openai.com/docs/models to see available models"
+                              : "Visit https://huggingface.co/models to find available models"}
+                          </p>
+                        </div>
+
+                        <div>
+                          <label className="text-sm font-medium">API Key</label>
+                          <div className="relative">
+                            <input
+                              type={showOpenAIKey ? "text" : "password"}
+                              placeholder={aiProvider === "openai" ? "sk-..." : "hf_..."}
+                              value={openAIKey}
+                              onChange={e => setOpenAIKey(e.target.value)}
+                              className="w-full mt-2 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-secondary font-mono pr-10"
+                            />
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setShowOpenAIKey(v => !v)}
+                              className="absolute inset-y-0 right-1 my-auto h-8 w-8"
+                              aria-label={showOpenAIKey ? "Hide API key" : "Show API key"}
+                            >
+                              {showOpenAIKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </Button>
+                          </div>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            Leave empty to keep current key. Only the last 4 characters are shown for security.
+                          </p>
+                        </div>
+
+                        <Button
+                          onClick={handleOpenAIKeyUpdate}
+                          className="w-full"
+                          disabled={openAIKeyLoading}
+                          variant="default"
+                        >
+                          {openAIKeyLoading ? "Updating..." : "Update AI Settings"}
                         </Button>
                       </div>
-                      {openAIKeyStatus && <div className="text-green-600 text-sm">{openAIKeyStatus}</div>}
-                      {openAIKeyError && <div className="text-red-600 text-sm">{openAIKeyError}</div>}
-                      <div className="text-xs text-muted-foreground mt-2">
-                        The OpenAI API key is used for Mrs.L and AI features. If you see errors like "invalid API key" or "authentication error", please check the key and try again. The key is never shown to customers.
+
+                      {/* Status Messages */}
+                      {openAIKeyStatus && (
+                        <div className="p-3 bg-green-50 border border-green-200 rounded-lg">
+                          <p className="text-green-800 text-sm font-medium">✓ {openAIKeyStatus}</p>
+                        </div>
+                      )}
+                      {openAIKeyError && (
+                        <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
+                          <p className="text-red-800 text-sm font-medium">✗ {openAIKeyError}</p>
+                        </div>
+                      )}
+
+                      {/* Info Box */}
+                      <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                        <p className="text-sm text-blue-900">
+                          <strong>ℹ️ Tip:</strong> Mrs.L uses this configuration to generate responses. Change the provider or model anytime without redeploying. API keys are encrypted and never shown to customers.
+                        </p>
                       </div>
                     </CardContent>
                   </Card>
@@ -1749,6 +1634,75 @@ export default function Admin() {
           </TabsContent>
 
         <TabsContent value="orders" className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            <Card className="p-4 rounded-xl border shadow-sm">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-muted-foreground">New Orders</p>
+                  <p className="text-2xl font-semibold text-secondary">{newOrdersCount}</p>
+                </div>
+                <Badge variant="secondary">Pending</Badge>
+              </div>
+            </Card>
+            <Card className="p-4 rounded-xl border shadow-sm">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-muted-foreground">Uncompleted Orders</p>
+                  <p className="text-2xl font-semibold text-secondary">{uncompletedOrdersCount}</p>
+                </div>
+                <Badge variant="outline">Active</Badge>
+              </div>
+            </Card>
+          </div>
+          <Card className="p-4 rounded-xl border shadow-sm">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div>
+                <p className="text-sm font-semibold">Filters</p>
+                <p className="text-xs text-muted-foreground">Filter by order and payment status.</p>
+              </div>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <div className="w-full sm:w-48">
+                  <Select value={orderStatusFilter} onValueChange={setOrderStatusFilter}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Order status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All statuses</SelectItem>
+                      <SelectItem value="pending">Pending</SelectItem>
+                      <SelectItem value="confirmed">Confirmed</SelectItem>
+                      <SelectItem value="shipped">Shipped</SelectItem>
+                      <SelectItem value="delivered">Delivered</SelectItem>
+                      <SelectItem value="cancelled">Cancelled</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="w-full sm:w-56">
+                  <Select value={paymentStatusFilter} onValueChange={setPaymentStatusFilter}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Payment status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All payments</SelectItem>
+                      <SelectItem value="pending">Pending</SelectItem>
+                      <SelectItem value="awaiting_confirmation">Awaiting Confirmation</SelectItem>
+                      <SelectItem value="confirmed">Confirmed</SelectItem>
+                      <SelectItem value="paid">Paid</SelectItem>
+                      <SelectItem value="failed">Failed</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setOrderStatusFilter("all");
+                    setPaymentStatusFilter("all");
+                  }}
+                >
+                  Reset
+                </Button>
+              </div>
+            </div>
+          </Card>
           <Card className="p-6 gap-6 rounded-xl shadow-lg">
             <CardHeader className="mb-2 text-lg font-bold">
               <CardTitle>All Orders</CardTitle>
@@ -1758,7 +1712,7 @@ export default function Admin() {
                 <table className="min-w-full text-sm">
                   <thead>
                     <tr className="bg-muted">
-                      <th className="p-2 text-left">Order #</th>
+                      <th className="p-2 text-left">Order</th>
                       <th className="p-2 text-left">Customer</th>
                       <th className="p-2 text-left">Status</th>
                       <th className="p-2 text-left">Total</th>
@@ -1767,10 +1721,28 @@ export default function Admin() {
                     </tr>
                   </thead>
                   <tbody>
-                    {orders.map((order: Order) => (
+                    {filteredOrders.map((order: Order) => (
                       <tr key={order.id} className="border-b">
-                        <td className="p-2 font-semibold">{order.orderNumber || order.id}</td>
-                        <td className="p-2">{order.phone || order.userId}</td>
+                        <td className="p-2">
+                          <div className="flex items-center gap-3">
+                            <div className="h-10 w-10 rounded-md border border-border overflow-hidden bg-muted flex items-center justify-center">
+                              {Array.isArray(order.items) && order.items[0]?.images?.[0] ? (
+                                <img
+                                  src={order.items[0].images[0]}
+                                  alt={order.orderNumber || String(order.id)}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <span className="text-[10px] text-muted-foreground">No image</span>
+                              )}
+                            </div>
+                            <div>
+                              <p className="font-semibold">{order.orderNumber || order.id}</p>
+                              <p className="text-xs text-muted-foreground">{Array.isArray(order.items) ? order.items.length : 0} items</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="p-2">{order.customerName || order.customerPhone || order.phone || order.userId}</td>
                         <td className="p-2">
                           <Badge variant={order.status === "delivered" ? "default" : order.status === "pending" ? "secondary" : "outline"}>
                             {order.status}
@@ -1791,35 +1763,121 @@ export default function Admin() {
               {/* Order details modal/section */}
               {selectedOrder && (
                 <Dialog open={!!selectedOrder} onOpenChange={() => setSelectedOrder(null)}>
-                  <DialogContent className="max-w-lg w-full">
+                  <DialogContent className="max-w-2xl w-full">
                     <DialogHeader>
                       <DialogTitle>Order #{selectedOrder.orderNumber || selectedOrder.id}</DialogTitle>
                     </DialogHeader>
-                    <div className="space-y-2">
-                      <div><b>Status:</b> {selectedOrder.status}</div>
-                      <div><b>Total:</b> KSh {selectedOrder.totalAmount?.toLocaleString()}</div>
-                      <div><b>Created:</b> {selectedOrder.createdAt ? new Date(selectedOrder.createdAt).toLocaleString() : ""}</div>
-                      <div><b>Customer Phone:</b> {selectedOrder.phone}</div>
-                      <div><b>Shipping Details:</b>
-                        <pre className="bg-muted rounded p-2 text-xs mt-1">{JSON.stringify(selectedOrder.shippingAddress, null, 2)}</pre>
+                    <div className="space-y-6">
+                      <div className="grid gap-4 md:grid-cols-2">
+                        <div className="rounded-lg border p-4">
+                          <p className="text-xs text-muted-foreground">Status</p>
+                          <p className="text-lg font-semibold">{selectedOrder.status}</p>
+                          <p className="mt-2 text-xs text-muted-foreground">Payment</p>
+                          <p className="text-sm font-medium">{(selectedOrder as any).payment_status || "pending"}</p>
+                          <p className="mt-2 text-xs text-muted-foreground">M-Pesa Receipt</p>
+                          <p className="text-sm">{(selectedOrder as any).mpesa_receipt_number || "—"}</p>
+                        </div>
+                        <div className="rounded-lg border p-4">
+                          <p className="text-xs text-muted-foreground">Customer</p>
+                          <p className="text-lg font-semibold">{selectedOrder.customerName || "Guest"}</p>
+                          <p className="mt-2 text-xs text-muted-foreground">Phone</p>
+                          <p className="text-sm">{selectedOrder.customerPhone || selectedOrder.phone || "—"}</p>
+                          <p className="mt-2 text-xs text-muted-foreground">Email</p>
+                          <p className="text-sm">{(selectedOrder as any).customerEmail || "—"}</p>
+                        </div>
                       </div>
-                      <div><b>Items:</b>
-                        <pre className="bg-muted rounded p-2 text-xs mt-1">{JSON.stringify(selectedOrder.items, null, 2)}</pre>
+
+                      <div className="rounded-lg border p-4">
+                        <p className="text-xs text-muted-foreground">Total</p>
+                        <p className="text-2xl font-semibold text-secondary">
+                          KSh {(selectedOrder as any).totalAmount?.toLocaleString?.() || (selectedOrder as any).total_amount?.toLocaleString?.() || ""}
+                        </p>
+                        <p className="mt-2 text-xs text-muted-foreground">Created</p>
+                        <p className="text-sm">
+                          {selectedOrder.createdAt ? new Date(selectedOrder.createdAt).toLocaleString() : (selectedOrder as any).created_at ? new Date((selectedOrder as any).created_at).toLocaleString() : ""}
+                        </p>
+                        <p className="mt-2 text-xs text-muted-foreground">Delivery Address</p>
+                        <p className="text-sm">{formatAddress((selectedOrder as any).deliveryAddress || selectedOrder.shippingAddress)}</p>
                       </div>
-                      <div className="mt-4">
-                        <FormLabel>Update Status</FormLabel>
-                        <Select value={selectedOrder.status} onValueChange={status => handleUpdateOrderStatus(selectedOrder.id, status)}>
-                          <SelectTrigger>
-                            <SelectValue placeholder="Select status" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="pending">Pending</SelectItem>
-                            <SelectItem value="confirmed">Confirmed</SelectItem>
-                            <SelectItem value="shipped">Shipped</SelectItem>
-                            <SelectItem value="delivered">Delivered</SelectItem>
-                            <SelectItem value="cancelled">Cancelled</SelectItem>
-                          </SelectContent>
-                        </Select>
+
+                      <div className="rounded-lg border p-4">
+                        <p className="text-xs text-muted-foreground">Items</p>
+                        <div className="mt-2 space-y-2">
+                          {(!Array.isArray(selectedOrder.items) || selectedOrder.items.length === 0) && (
+                            <p className="text-sm text-muted-foreground">No items recorded.</p>
+                          )}
+                          {(Array.isArray(selectedOrder.items) ? selectedOrder.items : []).map((item: any, index: number) => (
+                            <div key={`${item?.id || item?.name || 'item'}-${index}`} className="flex items-center justify-between gap-3 text-sm">
+                              <div className="flex items-center gap-3">
+                                <div className="h-10 w-10 rounded-md border border-border overflow-hidden bg-muted flex items-center justify-center">
+                                  {item?.images?.[0] ? (
+                                    <img
+                                      src={item.images[0]}
+                                      alt={item?.name || "Item"}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    <span className="text-[10px] text-muted-foreground">No image</span>
+                                  )}
+                                </div>
+                                <div>
+                                  <p className="font-medium">{item?.name || "Item"}</p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {item?.selectedSize ? `Size: ${item.selectedSize}` : ""}
+                                    {item?.selectedColor ? ` · Color: ${item.selectedColor}` : ""}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <p>x{item?.quantity || 1}</p>
+                                {item?.price && (
+                                  <p className="text-xs text-muted-foreground">KSh {Number(item.price).toLocaleString()}</p>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="grid gap-4 md:grid-cols-2">
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold">Update Status</p>
+                          <Select value={selectedOrder.status} onValueChange={status => handleUpdateOrderStatus(selectedOrder.id, status)}>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select status" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="pending">Pending</SelectItem>
+                              <SelectItem value="confirmed">Confirmed</SelectItem>
+                              <SelectItem value="shipped">Shipped</SelectItem>
+                              <SelectItem value="delivered">Delivered</SelectItem>
+                              <SelectItem value="cancelled">Cancelled</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold">Payment Reconciliation</p>
+                          <Select value={reconStatus} onValueChange={setReconStatus}>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Set payment status" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="pending">Pending</SelectItem>
+                              <SelectItem value="awaiting_confirmation">Awaiting Confirmation</SelectItem>
+                              <SelectItem value="confirmed">Confirmed</SelectItem>
+                              <SelectItem value="failed">Failed</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <Input
+                            placeholder="M-Pesa receipt number"
+                            value={reconReceipt}
+                            onChange={e => setReconReceipt(e.target.value.toUpperCase())}
+                          />
+                          <Button onClick={() => handleReconcilePayment(selectedOrder.id)} disabled={!reconStatus && !reconReceipt}>
+                            Save Payment Update
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   </DialogContent>

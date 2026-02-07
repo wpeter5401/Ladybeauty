@@ -25,12 +25,12 @@ interface MpesaPaymentResponse {
 }
 
 class MpesaService {
-  private baseUrl: string;
-  private consumerKey: string;
-  private consumerSecret: string;
-  private businessShortCode: string;
-  private passkey: string;
-  private callbackUrl: string;
+  private baseUrl: string = '';
+  private consumerKey: string = '';
+  private consumerSecret: string = '';
+  private businessShortCode: string = '';
+  private passkey: string = '';
+  private callbackUrl: string = '';
   private accessToken?: string;
   private tokenExpiry?: Date;
 
@@ -72,7 +72,7 @@ class MpesaService {
       // Assuming the token expires in 3600 seconds as per Safaricom's documentation
       this.tokenExpiry = new Date(new Date().getTime() + 3600 * 1000); 
 
-      return this.accessToken;
+      return this.accessToken || '';
     } catch (error) {
       console.error('Failed to get M-Pesa access token:', error);
       throw new Error('Failed to authenticate with M-Pesa');

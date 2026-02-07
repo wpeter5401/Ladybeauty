@@ -9,13 +9,15 @@ import { Grid, List } from "lucide-react";
 
 interface ProductGridProps {
   filters: ProductFilters;
+  sortBy: string;
+  onSortChange: (value: string) => void;
   onProductQuickView: (product: Product) => void;
 }
 
-export default function ProductGrid({ filters, onProductQuickView }: ProductGridProps) {
-  const [sortBy, setSortBy] = useState("featured");
+export default function ProductGrid({ filters, sortBy, onSortChange, onProductQuickView }: ProductGridProps) {
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const useMasonry = viewMode === "grid" && !sortBy.startsWith("price");
 
   const { 
     data, 
@@ -72,7 +74,7 @@ export default function ProductGrid({ filters, onProductQuickView }: ProductGrid
         console.log("Observer detached from:", loadMoreRef.current);
       }
     };
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, sortBy, filters]);
 
   if (isLoading) {
     return (
@@ -106,7 +108,7 @@ export default function ProductGrid({ filters, onProductQuickView }: ProductGrid
           Editor's Picks
         </h3>
         <div className="flex items-center space-x-4">
-          <Select value={sortBy} onValueChange={setSortBy}>
+          <Select value={sortBy} onValueChange={onSortChange}>
             <SelectTrigger className="w-48">
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
@@ -144,9 +146,20 @@ export default function ProductGrid({ filters, onProductQuickView }: ProductGrid
           <p className="text-muted-foreground text-sm mt-2">Try adjusting your filters or search terms.</p>
         </div>
       ) : (
-        <div className={viewMode === "grid" ? "masonry-css-grid min-h-[60vh]" : "space-y-4 min-h-[60vh]"}>
+        <div
+          className={
+            viewMode === "grid"
+              ? useMasonry
+                ? "masonry-css-grid min-h-[60vh]"
+                : "grid grid-cols-2 md:grid-cols-3 gap-4 min-h-[60vh]"
+              : "space-y-4 min-h-[60vh]"
+          }
+        >
           {products.map((product) => (
-            <div key={product.id} className={viewMode === "grid" ? "masonry-item" : ""}>
+            <div
+              key={product.id}
+              className={viewMode === "grid" && useMasonry ? "masonry-item" : ""}
+            >
               <ProductCard 
                 product={product} 
                 onQuickView={() => onProductQuickView(product)}

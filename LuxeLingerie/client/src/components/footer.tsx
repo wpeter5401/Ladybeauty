@@ -12,7 +12,7 @@ export default function Footer() {
     async function fetchSettings() {
       setSettingsLoading(true);
       try {
-        const res = await fetch("/api/admin/settings");
+        const res = await fetch("/api/settings");
         if (!res.ok) throw new Error("Failed to fetch settings");
         const data = await res.json();
         setSettings(data);
@@ -45,7 +45,8 @@ export default function Footer() {
 
   const quickLinks = [
     { label: "About Us", href: "#" },
-    { label: "Size Guide", href: "#" },
+    { label: "Lingerie Fit Guide", href: "/fit-guide" },
+    { label: "Shop Nairobi", href: "/location/nairobi" },
     { label: "Care Instructions", href: "#" },
     { label: "Returns & Exchanges", href: "#" },
     { label: "Privacy Policy", href: "#" },
@@ -167,7 +168,7 @@ export default function Footer() {
         {/* Bottom Section */}
         <div className="border-t border-primary/20 mt-12 pt-8 flex flex-col md:flex-row justify-between items-center space-y-4 md:space-y-0">
           <p className="text-sm text-muted-foreground">
-            © 2024 Lady Beauty. All rights reserved.
+            © 2026 Lady Beauty. All rights reserved.
           </p>
 
           {/* Features */}
@@ -183,7 +184,7 @@ export default function Footer() {
               <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
                 <path d="M20,8H4V6H20M20,18H4V12H20M20,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V6C22,4.89 21.1,4 20,4Z"/>
               </svg>
-              <span className="text-muted-foreground">Free Delivery</span>
+              <span className="text-muted-foreground">Flexible Delivery</span>
             </div>
 
             <div className="flex items-center space-x-2 text-success">

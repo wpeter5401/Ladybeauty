@@ -1,19 +1,129 @@
 import OpenAI from "openai";
-import assert from "assert";
 import { settingsService } from "./settings";
 
-let cachedKey: string | null = null;
-let lastFetch = 0;
+type AIProvider = "huggingface" | "openai";
+
+type AIConfig = {
+  apiKey: string;
+  provider: AIProvider;
+  model: string;
+};
+
+const DEFAULT_HF_MODEL = "mistralai/Mistral-7B-Instruct-v0.2";
+const DEFAULT_OPENAI_MODEL = "gpt-4o";
 const CACHE_DURATION = 60 * 1000; // 1 minute
 
-async function getOpenAI() {
+let cachedConfig: AIConfig | null = null;
+let lastFetch = 0;
+
+async function getAIConfig(): Promise<AIConfig> {
   const now = Date.now();
-  if (!cachedKey || now - lastFetch > CACHE_DURATION) {
-    cachedKey = await settingsService.getOpenAIKey();
+  if (!cachedConfig || now - lastFetch > CACHE_DURATION) {
+    const settings = await settingsService.getAISettings();
+    const providerRaw = (settings.provider || process.env.AI_PROVIDER || "huggingface").toLowerCase();
+    const provider: AIProvider = providerRaw === "openai" ? "openai" : "huggingface";
+    const model = settings.model || process.env.AI_MODEL || (provider === "openai" ? DEFAULT_OPENAI_MODEL : DEFAULT_HF_MODEL);
+    const envOpenAIKey = process.env.OPENAI_API_KEY || process.env.AI_API_KEY || "";
+    const envHfKey = process.env.HUGGINGFACE_API_KEY || process.env.AI_API_KEY || "";
+
+    cachedConfig = {
+      apiKey: settings.apiKey || (provider === "openai" ? envOpenAIKey : envHfKey),
+      provider,
+      model,
+    };
     lastFetch = now;
   }
-  if (!cachedKey) throw new Error("OpenAI API key is not set. Please configure it in the admin dashboard.");
-  return new OpenAI({ apiKey: cachedKey });
+
+  if (!cachedConfig.apiKey) {
+    throw new Error(`AI API key is not set for provider ${cachedConfig.provider}. Please configure it in the admin dashboard.`);
+  }
+
+  return cachedConfig;
+}
+
+async function callOpenAI(systemPrompt: string, userContent: string, maxTokens: number): Promise<string> {
+  const config = await getAIConfig();
+  const openai = new OpenAI({ apiKey: config.apiKey });
+  const response = await openai.chat.completions.create({
+    model: config.model,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userContent }
+    ],
+    response_format: { type: "json_object" },
+    max_tokens: maxTokens,
+  });
+
+  return response.choices[0].message.content || "";
+}
+
+async function callHuggingFace(systemPrompt: string, userContent: string, maxTokens: number): Promise<string> {
+  const config = await getAIConfig();
+  const model = config.model;
+  const prompt = `${systemPrompt}\n\nUser: ${userContent}\n\nAssistant:`;
+
+  const apiKey = config.apiKey;
+
+  const hfUrl = `https://router.huggingface.co/models/${encodeURIComponent(model)}`;
+  const response = await fetch(hfUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      inputs: prompt,
+      parameters: {
+        max_new_tokens: maxTokens,
+        temperature: 0.7,
+        return_full_text: false,
+      },
+    }),
+  });
+
+  // Hugging Face sometimes returns non-JSON error bodies (e.g., plain text "Not Found").
+  const contentType = response.headers.get("content-type") || "";
+  const isJson = contentType.includes("application/json");
+  const rawBody = isJson ? await response.text() : await response.text();
+
+  let data: any = null;
+  if (isJson) {
+    try {
+      data = JSON.parse(rawBody);
+    } catch (error) {
+      throw new Error(`Hugging Face response was not valid JSON (status ${response.status}): ${rawBody}`);
+    }
+  }
+
+  if (!response.ok) {
+    const message = (data && (data.error || data.message)) || rawBody || `Hugging Face request failed (status ${response.status})`;
+    throw new Error(message);
+  }
+
+  if (Array.isArray(data)) {
+    return data[0]?.generated_text || "";
+  }
+
+  // If the body was plain text success, return it directly; otherwise use parsed JSON
+  if (!isJson) {
+    return rawBody;
+  }
+
+  return data?.generated_text || "";
+}
+
+function extractJson(text: string): any {
+  const first = text.indexOf("{");
+  const last = text.lastIndexOf("}");
+  if (first === -1 || last === -1 || last <= first) {
+    throw new Error(`AI response did not contain JSON: ${text?.slice(0, 200)}`);
+  }
+  const jsonText = text.slice(first, last + 1);
+  try {
+    return JSON.parse(jsonText);
+  } catch (error) {
+    throw new Error(`Failed to parse AI JSON response: ${(error as Error).message}`);
+  }
 }
 
 export interface AIAssistantResponse {
@@ -21,6 +131,7 @@ export interface AIAssistantResponse {
   suggestions?: string[];
   productRecommendations?: number[];
   shouldHandoffToWhatsApp?: boolean;
+  whatsappNumber?: string;
 }
 
 function isPromptInScope(prompt: string): boolean {
@@ -39,6 +150,7 @@ export async function getMrsLResponse(
     currentProducts?: any[];
     userPreferences?: any;
     isAdmin?: boolean;
+    whatsappNumber?: string;
   }
 ): Promise<AIAssistantResponse> {
   try {
@@ -133,58 +245,66 @@ Respond in JSON format with:
     const contextInfo = context?.currentProducts ? 
       `Current products available: ${context.currentProducts.map(p => `${p.name} (${p.moods.join(', ')}) - KSh ${(p.salePrice || p.price) / 100}`).join(', ')}` : '';
 
-    const fullPrompt = `${systemPrompt}
+    const userContent = `${contextInfo}\n\n${chatContext ? `Previous conversation:\n${chatContext}\n\n` : ''}User: ${userMessage}`.trim();
 
-${contextInfo}
+    const { provider } = await getAIConfig();
+    const rawResponse = provider === "openai"
+      ? await callOpenAI(systemPrompt, userContent, 500)
+      : await callHuggingFace(systemPrompt, userContent, 500);
 
-${chatContext ? `Previous conversation:\n${chatContext}\n\n` : ''}User: ${userMessage}
-
-Mrs.L:`;
-
-    const openai = await getOpenAI();
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o",
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: `${contextInfo}\n\n${chatContext ? `Previous conversation:\n${chatContext}\n\n` : ''}User: ${userMessage}` }
-      ],
-      response_format: { type: "json_object" },
-      max_tokens: 500,
-    });
-
-    const result = JSON.parse(response.choices[0].message.content || '{}');
+    const result = extractJson(rawResponse || "{}");
     
     return {
       message: result.message || "I'm here to help!",
       suggestions: result.suggestions || [],
       productRecommendations: result.productRecommendations || [],
       shouldHandoffToWhatsApp: result.shouldHandoffToWhatsApp || false,
+      whatsappNumber: context?.whatsappNumber || "",
     };
   } catch (error) {
     console.error("Error getting Mrs.L response:", error);
+    const isAdmin = context?.isAdmin || false;
+    const errMsg = (error instanceof Error ? error.message : "Unknown error") || "Unknown error";
+    const isModelMissing = /not found/i.test(errMsg) || /model/i.test(errMsg);
+    const isKeyMissing = /api key/i.test(errMsg) || /not set/i.test(errMsg);
+
+    const friendlyMessage = !isAdmin
+      ? "Mrs.L is temporarily unavailable. Please contact support."
+      : isModelMissing
+        ? "Mrs.L's AI model isn't reachable. Please confirm the provider/model in AI Settings or switch to OpenAI."
+        : isKeyMissing
+          ? "Mrs.L needs a valid AI API key. Please add it in AI Settings."
+          : "I'm having trouble right now. Please contact support.";
+
+    const suggestions = !isAdmin
+      ? ["Contact WhatsApp support"]
+      : isModelMissing
+        ? ["Check AI provider", "Verify model name", "Switch to OpenAI"]
+        : isKeyMissing
+          ? ["Add AI API key", "Check billing", "Try again after saving settings"]
+          : ["Try again", "Contact WhatsApp support"];
+
     return {
-      message: "I'm having trouble right now. Please try again in a moment.",
-      suggestions: ["Try again", "Contact WhatsApp support"],
+      message: friendlyMessage,
+      suggestions,
       productRecommendations: [],
       shouldHandoffToWhatsApp: true,
+      whatsappNumber: context?.whatsappNumber || ""
     };
   }
 }
 
 export async function getProductSearchSuggestions(query: string): Promise<string[]> {
   try {
-    const openai = await getOpenAI();
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o",
-      messages: [
-        { role: "system", content: "You are a search assistant for a luxury lingerie store. Generate 3-5 refined search suggestions based on the user's query. Focus on lingerie categories, styles, occasions, and moods. Respond in JSON format: {\"suggestions\": [\"suggestion1\", \"suggestion2\", ...]}" },
-        { role: "user", content: `Generate search suggestions for: \"${query}\"` }
-      ],
-      response_format: { type: "json_object" },
-      max_tokens: 200,
-    });
+    const systemPrompt = "You are a search assistant for a luxury lingerie store. Generate 3-5 refined search suggestions based on the user's query. Focus on lingerie categories, styles, occasions, and moods. Respond in JSON format: {\"suggestions\": [\"suggestion1\", \"suggestion2\", ...]}";
+    const userContent = `Generate search suggestions for: \"${query}\"`;
 
-    const result = JSON.parse(response.choices[0].message.content || '{}');
+    const { provider } = await getAIConfig();
+    const rawResponse = provider === "openai"
+      ? await callOpenAI(systemPrompt, userContent, 200)
+      : await callHuggingFace(systemPrompt, userContent, 200);
+
+    const result = extractJson(rawResponse || "{}");
     return result.suggestions || [];
   } catch (error) {
     console.error("Error getting search suggestions:", error);

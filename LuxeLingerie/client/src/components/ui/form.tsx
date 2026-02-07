@@ -44,15 +44,25 @@ const FormField = <
 const useFormField = () => {
   const fieldContext = React.useContext(FormFieldContext)
   const itemContext = React.useContext(FormItemContext)
-  const { getFieldState, formState } = useFormContext()
+  const formContext = useFormContext() as any
 
-  const fieldState = getFieldState(fieldContext.name, formState)
+  const { id } = itemContext || { id: "" }
 
-  if (!fieldContext) {
-    throw new Error("useFormField should be used within <FormField>")
+  if (!fieldContext?.name || !formContext?.getFieldState || !formContext?.formState) {
+    return {
+      id,
+      name: fieldContext?.name,
+      formItemId: id ? `${id}-form-item` : "form-item",
+      formDescriptionId: id ? `${id}-form-item-description` : "form-item-description",
+      formMessageId: id ? `${id}-form-item-message` : "form-item-message",
+      invalid: false,
+      isDirty: false,
+      isTouched: false,
+      error: undefined,
+    }
   }
 
-  const { id } = itemContext
+  const fieldState = formContext.getFieldState(fieldContext.name, formContext.formState)
 
   return {
     id,

@@ -1,12 +1,16 @@
 import { useState, useEffect } from "react";
-import { X, Heart, Share, Star, MessageCircle } from "lucide-react";
+import { Heart, Share, Star, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { useWishlist } from "@/hooks/use-wishlist";
 import { useCart } from "@/hooks/use-cart";
 import { useToast } from "@/hooks/use-toast";
+import { useIsMobile } from "@/hooks/use-mobile";
+import CashierChatModal from "./cashier-chat-modal";
 import { Product } from "@shared/schema";
+import { buildProductShareLink, buildProductShareMessage, setShareMeta, shareProduct, toAbsoluteUrl } from "@/lib/share";
 
 // If Product is imported from @shared/schema and does not include in_stock, add a local type:
 type ProductWithInStock = Product & { in_stock: boolean };
@@ -19,18 +23,20 @@ interface QuickViewModalProps {
 }
 
 export default function QuickViewModal({ product, open, onClose, onChatOpen }: QuickViewModalProps) {
-  const { addItem, toggleCart } = useCart();
+  const isMobile = useIsMobile();
+  const { addItem } = useCart();
   const { addToWishlist, removeFromWishlist, isInWishlist } = useWishlist();
   const { toast } = useToast();
   const [selectedSize, setSelectedSize] = useState<string>("");
   const [selectedColor, setSelectedColor] = useState<string>("");
   const [selectedImage, setSelectedImage] = useState(0);
   const [settings, setSettings] = useState<any>(null);
+  const [chatOpen, setChatOpen] = useState(false);
 
   useEffect(() => {
     async function fetchSettings() {
       try {
-        const res = await fetch("/api/admin/settings");
+        const res = await fetch("/api/settings");
         if (!res.ok) throw new Error("Failed to fetch settings");
         const data = await res.json();
         setSettings(data);
@@ -63,17 +69,33 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
     } catch (error) {
       toast({ 
         title: "Error", 
-        description: "Please login to manage your wishlist",
+        description: "We couldn't update your wishlist. Please try again.",
         variant: "destructive" 
       });
     }
   };
 
   const handleSendToBae = () => {
-    const message = `Check out this beautiful ${product.name} from Lady Beauty! KSh ${currentPrice} - ${window.location.origin}`;
-    const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
-    window.open(whatsappUrl, '_blank');
-    toast({ title: "Shared via WhatsApp!" });
+    const productUrl = buildProductShareLink(product);
+    const imageUrl = toAbsoluteUrl(product.images?.[0] || "/placeholder.jpg");
+    const message = buildProductShareMessage(product.name, currentPrice, productUrl, imageUrl);
+
+    setShareMeta({
+      title: `${product.name} | Lady Beauty`,
+      description: product.description || "Luxury lingerie from Lady Beauty.",
+      url: productUrl,
+      imageUrl,
+      type: "product",
+    });
+
+    shareProduct({
+      title: `${product.name} | Lady Beauty`,
+      text: message,
+      url: productUrl,
+      imageUrl,
+    });
+
+    toast({ title: "Share ready", description: "Your product link and image are ready to send." });
   };
 
   const handleAddToCart = () => {
@@ -107,23 +129,34 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-4xl w-full max-h-[90vh] overflow-y-auto p-0">
+      <DialogContent
+        className={
+          isMobile
+            ? "w-[95vw] h-[92dvh] max-w-none max-h-[92dvh] rounded-xl p-0 flex flex-col"
+            : "w-[95vw] max-h-[90vh] max-w-3xl lg:max-w-4xl flex flex-col p-0"
+        }
+        onInteractOutside={(event) => {
+          if (chatOpen) {
+            event.preventDefault();
+          }
+        }}
+        onEscapeKeyDown={(event) => {
+          if (chatOpen) {
+            event.preventDefault();
+          }
+        }}
+      >
         <DialogTitle className="sr-only">Product Quick View</DialogTitle>
-        <div className="p-6">
-          <div className="flex justify-between items-center mb-6">
-            <h3 className="text-display text-2xl font-semibold text-foreground">Quick View</h3>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onClose}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <X className="h-6 w-6" />
-            </Button>
-          </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b bg-background/95 px-4 py-4 backdrop-blur sm:px-6">
+          <h3 className="text-display text-xl sm:text-2xl font-semibold text-foreground">Quick View</h3>
+        </div>
+
+        <ScrollArea className={isMobile ? "flex-1" : "flex-1 overflow-hidden"}>
+          <div className="px-4 pb-6 sm:px-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
             {/* Product Images */}
             <div className="space-y-4">
               <div className="aspect-square overflow-hidden rounded-xl">
@@ -135,12 +168,13 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
               </div>
 
               {product.images.length > 1 && (
-                <div className="flex space-x-2">
+                <div className="flex space-x-2 overflow-x-auto pb-1">
                   {product.images.map((image, index) => (
                     <button
                       key={index}
+                      type="button"
                       onClick={() => setSelectedImage(index)}
-                      className={`w-20 h-20 rounded-lg overflow-hidden border-2 transition-colors ${
+                      className={`w-16 h-16 sm:w-20 sm:h-20 rounded-lg overflow-hidden border-2 transition-colors ${
                         selectedImage === index ? 'border-primary' : 'border-border'
                       }`}
                     >
@@ -198,7 +232,7 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
                     variant="outline"
                     size="sm"
                     className="ml-2 flex items-center gap-1"
-                    onClick={onChatOpen}
+                    onClick={() => setChatOpen(true)}
                   >
                     <MessageCircle className="h-4 w-4" /> Chat with Mrs.L
                   </Button>
@@ -208,10 +242,11 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
               {/* Size Selection */}
               <div>
                 <h5 className="font-medium mb-3 text-foreground">Size</h5>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                   {product.sizes.map(size => (
                     <Button
                       key={size}
+                      type="button"
                       variant={selectedSize === size ? "default" : "outline"}
                       className={`size-selector ${selectedSize === size ? 'active' : ''}`}
                       onClick={() => setSelectedSize(size)}
@@ -225,33 +260,21 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
               {/* Color Selection */}
               <div>
                 <h5 className="font-medium mb-3 text-foreground">Color</h5>
-                <div className="flex space-x-3">
+                <div className="flex flex-wrap gap-3">
                   {product.colors.map(color => (
                     <button
                       key={color}
-                      className={`w-12 h-12 rounded-full border-4 transition-all ${
+                      type="button"
+                      className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 transition-all ${
                         selectedColor === color 
-                          ? 'border-primary scale-110'
-                          : 'border-border'
-                      }`}
+                          ? 'border-secondary scale-105 shadow-sm'
+                          : 'border-gray-300'
+                      } hover:border-gray-500`}
                       style={{ backgroundColor: color }}
                       onClick={() => setSelectedColor(color)}
                     />
                   ))}
                 </div>
-              </div>
-
-              {/* Add to Cart Button */}
-              <div className="mt-6 flex gap-4 items-center">
-                <Button
-                  className="btn-secondary"
-                  size="lg"
-                  onClick={handleAddToCart}
-                  disabled={!product.in_stock}
-                  title={!product.in_stock ? 'This item is out of stock' : ''}
-                >
-                  {product.in_stock ? 'Add to Cart' : 'Out of Stock'}
-                </Button>
               </div>
 
               {/* Actions */}
@@ -284,9 +307,20 @@ export default function QuickViewModal({ product, open, onClose, onChatOpen }: Q
                 </div>
               </div>
             </div>
+            </div>
           </div>
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
+
+      {/* Cashier Chat Modal - nested inside quick view */}
+      <CashierChatModal
+        product={product}
+        open={chatOpen && open}
+        onClose={() => setChatOpen(false)}
+        selectedSize={selectedSize}
+        selectedColor={selectedColor}
+      />
+    </>
   );
 }

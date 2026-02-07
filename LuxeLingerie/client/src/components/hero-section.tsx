@@ -2,13 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { type Banner } from "@shared/schema";
 import { useState, useEffect } from "react";
-import { ArrowRight, Sparkles } from "lucide-react";
-import WhatsAppSignup from "@/components/whatsapp-signup";
-import { useToast } from "@/hooks/use-toast";
+import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { setShareMeta, toAbsoluteUrl } from "@/lib/share";
 
 const mapBannerFromApi = (banner: any) => ({
   ...banner,
-  imageUrl: banner.image_url ? `${banner.image_url}${banner.image_url.includes('?') ? '&' : '?'}t=${Date.now()}` : '',
+  imageUrl: banner.image_url || "",
   buttonText: banner.button_text,
   buttonLink: banner.button_link,
   isActive: banner.is_active,
@@ -17,58 +16,134 @@ const mapBannerFromApi = (banner: any) => ({
 export default function HeroSection() {
   const { data: rawBanners = [] } = useQuery<Banner[]>({
     queryKey: ["/api/banners"],
+    queryFn: async () => {
+      const res = await fetch("/api/banners");
+      if (!res.ok) throw new Error("Failed to fetch banners");
+      return res.json();
+    },
+    staleTime: 5 * 60 * 1000, // 5 minutes
   });
+  
   const banners = rawBanners.map(mapBannerFromApi);
+  const displayBanners = banners.filter((banner) => banner.isActive !== false && banner.imageUrl);
 
   const [current, setCurrent] = useState(0);
-  const { toast } = useToast();
-
-  // Auto-rotate banners every 5 seconds
+  // Auto-rotate banners every 7 seconds with smoother transitions
   useEffect(() => {
-    if (banners.length <= 1) return;
+    if (displayBanners.length <= 1) return;
     const interval = setInterval(() => {
-      setCurrent((prev) => (prev + 1) % banners.length);
-    }, 5000);
+      setCurrent((prev) => (prev + 1) % displayBanners.length);
+    }, 7000);
     return () => clearInterval(interval);
-  }, [banners.length]);
+  }, [displayBanners.length]);
 
-  if (!banners.length) return null;
-  const activeBanner = banners[current];
+  const handlePrevious = () => {
+    setCurrent((current - 1 + displayBanners.length) % displayBanners.length);
+  };
+
+  const handleNext = () => {
+    setCurrent((current + 1) % displayBanners.length);
+  };
+
+  useEffect(() => {
+    if (current >= displayBanners.length) setCurrent(0);
+  }, [current, displayBanners.length]);
+
+  const activeBanner = displayBanners[current];
+
+  useEffect(() => {
+    if (!displayBanners.length) return;
+
+    const firstHero = displayBanners[0];
+    const heroImage = toAbsoluteUrl(firstHero?.imageUrl);
+    const description = activeBanner?.subtitle ||
+      "Discover our curated collection of luxurious lingerie tailored to celebrate your unique beauty and style.";
+
+    setShareMeta({
+      title: "Lady Beauty",
+      description,
+      url: window.location.origin,
+      imageUrl: heroImage,
+      type: "website",
+    });
+  }, [displayBanners, activeBanner?.subtitle]);
 
   const scrollToProducts = () => {
     document.getElementById("products")?.scrollIntoView({ behavior: "smooth" });
   };
 
+  // Function to apply branding to alternating word positions (2nd, 4th, 6th...)
+  const renderBrandedTitle = (title: string) => {
+    const words = title.split(" ");
+    const brandStyles = [
+      { color: "#FFD700", className: "text-secondary" },
+      { color: "#FFB6C1", className: "text-pink-300" }
+    ];
+
+    return (
+      <>
+        {words.map((word, i) => {
+          const position = i + 1;
+          const shouldBrand = position % 2 === 0;
+          
+          if (shouldBrand) {
+            const style = brandStyles[(position / 2 - 1) % brandStyles.length];
+            return (
+              <span
+                key={i}
+                className={`${style.className} font-extrabold`}
+                style={{
+                  color: style.color,
+                  textShadow: "0 2px 8px #000",
+                }}
+              >
+                {word}{" "}
+              </span>
+            );
+          }
+          return (
+            <span key={i} className="text-white">
+              {word}{" "}
+            </span>
+          );
+        })}
+      </>
+    );
+  };
+
+  if (displayBanners.length === 0) {
+    return null;
+  }
+
   return (
     <section
       className="relative min-h-[60vh] flex items-center justify-center overflow-hidden bg-black"
       style={{
-        backgroundImage: `url(${activeBanner?.imageUrl || "https://images.unsplash.com/photo-1571781926291-c477ebfd024b?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&h=1000"})`,
+        backgroundImage: `url(${activeBanner?.imageUrl})`,
         backgroundSize: "cover",
-        backgroundPosition: "center",
+        backgroundPosition: `${50}% ${50}%`,
+        backgroundAttachment: "fixed",
       }}
     >
-      {/* Overlay for readability */}
-      <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/30 to-black/80 z-0" />
-      <div className="relative z-10 flex flex-col items-center justify-center text-center px-4 py-24 w-full">
-        <h2 className="text-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-tight mb-4"
-            style={{
-              color: '#fff',
-              textShadow: '0 4px 24px rgba(0,0,0,0.7), 0 1px 0 #fff',
-              letterSpacing: '0.01em',
-            }}>
+      {/* Animated overlay for smooth transitions */}
+      <div 
+        className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/30 to-black/80 z-0 transition-opacity duration-700 ease-\[cubic-bezier(0.16,1,0.3,1)\]"
+      />
+      
+      <div 
+        key={current}
+        className="relative z-10 flex flex-col items-center justify-center text-center px-4 py-24 w-full animate-hero-slide"
+      >
+        <h2 
+          className="text-display text-4xl sm:text-5xl lg:text-6xl font-bold leading-tight mb-4"
+          style={{
+            color: '#fff',
+            textShadow: '0 4px 24px rgba(0,0,0,0.7), 0 1px 0 #fff',
+            letterSpacing: '0.01em',
+          }}
+        >
           {activeBanner?.title ? (
-            <>
-              {activeBanner.title.split(' ').map((word, i) => {
-                if (word.toLowerCase() === 'confidence') {
-                  return <span key={i} className="text-secondary font-extrabold" style={{color: '#FFD700', textShadow: '0 2px 8px #000'}}>Confidence</span>;
-                }
-                if (word.toLowerCase() === 'elegance') {
-                  return <span key={i} className="text-pink-300 font-extrabold" style={{color: '#FFB6C1', textShadow: '0 2px 8px #000'}}>Elegance</span>;
-                }
-                return <span key={i} className="text-white">{word} </span>;
-              })}
-            </>
+            renderBrandedTitle(activeBanner.title)
           ) : (
             <>
               <span className="text-white">Unveiling </span>
@@ -78,48 +153,80 @@ export default function HeroSection() {
             </>
           )}
         </h2>
-        <p className="text-lg max-w-xl mx-auto mb-8" style={{color: '#fff', textShadow: '0 2px 12px #000'}}>
+        
+        <p 
+          className="text-lg max-w-xl mx-auto mb-8"
+          style={{
+            color: '#fff', 
+            textShadow: '0 2px 12px #000',
+          }}
+        >
           {activeBanner?.subtitle || "Discover our curated collection of luxurious lingerie tailored to celebrate your unique beauty and style."}
         </p>
+        
         {activeBanner?.buttonText && (
           <Button
             size="lg"
-            className="mb-4"
+              className="mb-4 hover:shadow-2xl hover:scale-105 transition-all duration-300"
             onClick={() => {
-              if (activeBanner.buttonLink?.startsWith("#")) {
-                scrollToProducts();
-              } else if (activeBanner.buttonLink) {
-                window.open(activeBanner.buttonLink, "_blank");
-              }
-            }}
-          >
-            {activeBanner.buttonText} <ArrowRight className="ml-2 h-5 w-5" />
-          </Button>
+                const link = activeBanner.buttonLink;
+                if (!link) return;
+
+                if (link.startsWith("product:")) {
+                  const productId = link.replace("product:", "");
+                  const url = new URL(window.location.href);
+                  url.searchParams.set("productId", productId);
+                  url.hash = "products";
+                  window.history.pushState({}, "", url.toString());
+                  window.dispatchEvent(new CustomEvent("banner:product", { detail: { productId } }));
+                  scrollToProducts();
+                  return;
+                }
+
+                if (link.startsWith("#")) {
+                  scrollToProducts();
+                } else {
+                  window.open(link, "_blank");
+                }
+              }}
+            >
+              {activeBanner.buttonText} <ArrowRight className="ml-2 h-5 w-5 transition-transform duration-300 group-hover:translate-x-1" />
+            </Button>
         )}
-        {/* Carousel controls */}
-        {banners.length > 1 && (
-          <div className="flex items-center justify-center gap-3 mt-6">
+        
+        {/* Modern carousel controls */}
+        {displayBanners.length > 1 && (
+          <div className="flex items-center justify-center gap-4 mt-8">
             <button
               aria-label="Previous banner"
-              className="w-8 h-8 rounded-full bg-white/20 hover:bg-white/40 flex items-center justify-center text-white"
-              onClick={() => setCurrent((current - 1 + banners.length) % banners.length)}
+              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/30 transition-all duration-300 flex items-center justify-center text-white hover:scale-110 active:scale-95"
+              onClick={handlePrevious}
             >
-              <span className="sr-only">Previous</span>
-              &#8592;
+              <ChevronLeft className="w-5 h-5" />
             </button>
-            {banners.map((_, i) => (
-              <span
-                key={i}
-                className={`inline-block w-3 h-3 rounded-full mx-1 ${i === current ? 'bg-white' : 'bg-white/40'}`}
-              />
-            ))}
+            
+            {/* Animated dots indicator */}
+            <div className="flex items-center justify-center gap-2">
+              {displayBanners.map((_, i) => (
+                <button
+                  key={i}
+                  onClick={() => setCurrent(i)}
+                  className={`transition-all duration-300 rounded-full ${
+                    i === current 
+                      ? 'w-8 h-2.5 bg-white shadow-lg' 
+                      : 'w-2.5 h-2.5 bg-white/40 hover:bg-white/60'
+                  }`}
+                  aria-label={`Go to banner ${i + 1}`}
+                />
+              ))}
+            </div>
+            
             <button
               aria-label="Next banner"
-              className="w-8 h-8 rounded-full bg-white/20 hover:bg-white/40 flex items-center justify-center text-white"
-              onClick={() => setCurrent((current + 1) % banners.length)}
+              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/30 transition-all duration-300 flex items-center justify-center text-white hover:scale-110 active:scale-95"
+              onClick={handleNext}
             >
-              <span className="sr-only">Next</span>
-              &#8594;
+              <ChevronRight className="w-5 h-5" />
             </button>
           </div>
         )}

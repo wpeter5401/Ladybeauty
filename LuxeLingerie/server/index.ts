@@ -1,11 +1,11 @@
+// Load environment variables FIRST
+import "./env";
+
 import express, { type Request, Response, NextFunction } from "express";
 import session from "express-session";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
-import { config } from "dotenv";
-
-// Load environment variables
-config();
+import path from "path";
 
 const app = express();
 
@@ -22,9 +22,6 @@ app.use(session({
 }));
 
 app.use(express.json());
-
-import path from "path";
-
 
 app.use(express.urlencoded({ extended: false }));
 
